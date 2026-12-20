@@ -3,7 +3,10 @@ import {
     type DiscordNotification,
 } from "@backend/utils/discordNotifications";
 
-/** Sent by Playwright so e2e write tests do not hit Discord. */
+/**
+ * Sent by Playwright so e2e write tests do not hit Discord. Ignored when
+ * ENABLE_DISCORD_NOTIFICATIONS is "true" (see `Env`).
+ */
 export const SKIP_NOTIFICATIONS_HEADER = "x-polyratings-skip-notifications";
 
 export type NotificationDAO = {

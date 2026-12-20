@@ -31,6 +31,12 @@ export function getCloudflareEnv(rawEnv: Record<string, unknown>): CloudflareEnv
     return cloudflareEnvParser.parse(rawEnv);
 }
 
+/** True only when the deploy config turns notifications on (production). */
+function discordNotificationsForced(env: CloudflareEnv): boolean {
+    const flag = env.ENABLE_DISCORD_NOTIFICATIONS;
+    return flag === true || flag === "true";
+}
+
 function discordNotificationsEnabled(env: CloudflareEnv): boolean {
     if (!env.DISCORD_WEBHOOK_URL) {
         return false;
@@ -57,8 +63,11 @@ export class Env {
 
     anonymousIdDao: AnonymousIdDao;
 
-    /** Anonymous mutation limits use `${tRPC path}_${anonId}`; one binding is enough. */
+    /** Anonymous limits use `${tRPC path}_${rateLimitKey}`; one binding is enough. */
     rateLimiter: RateLimit;
+
+    /** Hash of the client IPv4 address or IPv6 /64 prefix. Only used for rate limit keys. */
+    rateLimitKey: string;
 
     scheduleClient: ScheduleApiClient;
 
@@ -84,7 +93,10 @@ export class Env {
                 "moderation",
             );
         }
-        if (options.skipNotifications || !discordNotificationsEnabled(env)) {
+        // Anyone can send the skip header, so it only counts where notifications are not switched
+        // on by config. Production sets ENABLE_DISCORD_NOTIFICATIONS="true" and ignores it.
+        const skipNotifications = options.skipNotifications && !discordNotificationsForced(env);
+        if (skipNotifications || !discordNotificationsEnabled(env)) {
             if (!env.IS_DEPLOYED && !env.DISCORD_WEBHOOK_URL) {
                 // eslint-disable-next-line no-console
                 console.warn(
@@ -105,6 +117,7 @@ export class Env {
         );
 
         this.rateLimiter = env.RATE_LIMITER;
+        this.rateLimitKey = env.RATE_LIMIT_KEY;
 
         this.scheduleClient = new ScheduleApiClient(
             env.SCHEDULE_API_URL,
@@ -140,6 +153,7 @@ const cloudflareEnvParser = z.object({
     ENABLE_DISCORD_NOTIFICATIONS: z.union([z.boolean(), z.string()]).optional(),
     IS_DEPLOYED: z.boolean(),
     HASHED_IP: z.string(),
+    RATE_LIMIT_KEY: z.string(),
     RATE_LIMITER: rateLimiterParser,
     SCHEDULE_API_URL: z.string().optional(),
     SCHEDULE_READ_API_KEY: z.string().optional(),
