@@ -78,7 +78,6 @@ export class KVDAO {
                 namespace: this.professorApprovalQueueNamespace,
                 parser: pendingProfessorParser,
             },
-            users: { namespace: this.usersNamespace, parser: userParser },
             reports: { namespace: this.reportsNamespace, parser: ratingReportParser },
             "rating-log": {
                 namespace: this.ratingsLog,
