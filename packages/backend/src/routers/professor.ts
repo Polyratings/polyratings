@@ -3,17 +3,18 @@ import { rateLimitedPublicProcedure } from "@backend/middleware/rate-limiter";
 import { z } from "zod";
 import {
     PendingProfessor,
+    PendingRating,
     Professor,
     publicProfessorParser,
-    ratingBaseParser,
+    ratingInputParser,
     truncatedProfessorParser,
 } from "@backend/types/schema";
-import { DEPARTMENT_LIST } from "@backend/utils/const";
+import { DEPARTMENT_LIST, MAX_PROFESSOR_NAME_LENGTH } from "@backend/utils/const";
 import { courseNumParser, courseReviewsKey } from "@backend/utils/courseNum";
 import { addRating as addRatingToProfessor, emptyProfessor } from "@backend/types/schemaHelpers";
 import { pendingProfessorNotification } from "@backend/utils/discordNotifications";
 import { analyzePendingProfessorScheduleMatch } from "@backend/schedule/analyzeScheduleMatch";
-import { addRating } from "./rating";
+import { addRating, assertNotDuplicateRating, moderatePendingRating } from "./rating";
 
 export const professorRouter = t.router({
     all: publicProcedure
@@ -44,9 +45,9 @@ export const professorRouter = t.router({
         .input(
             z.object({
                 department: z.enum(DEPARTMENT_LIST),
-                firstName: z.string(),
-                lastName: z.string(),
-                rating: ratingBaseParser.extend({
+                firstName: z.string().trim().min(1).max(MAX_PROFESSOR_NAME_LENGTH),
+                lastName: z.string().trim().min(1).max(MAX_PROFESSOR_NAME_LENGTH),
+                rating: ratingInputParser.extend({
                     department: z.enum(DEPARTMENT_LIST),
                     courseNum: courseNumParser,
                 }),
@@ -73,48 +74,59 @@ export const professorRouter = t.router({
             }
 
             const professorId = crypto.randomUUID();
-            // Start empty and add the rating through the shared helper, so `courses`, stats and
-            // tags all come from `reviews` (a hand-built record once stored `courses: ["BUS"]`).
-            const professor: PendingProfessor = emptyProfessor({
-                id: professorId,
-                firstName: input.firstName,
-                lastName: input.lastName,
-                department: input.department,
-            });
-            addRatingToProfessor(
-                professor,
-                {
-                    professor: professorId,
-                    id: crypto.randomUUID(),
-                    postDate: new Date().toISOString(),
-                    ...input.rating,
-                },
-                courseReviewsKey(input.rating.department, input.rating.courseNum),
-            );
+            const courseName = courseReviewsKey(input.rating.department, input.rating.courseNum);
+            // Same checks as `ratings.add`: the server sets the anonymous id, then duplicate
+            // text, moderation and a rating log entry. A rejected rating rejects the submission.
+            const pendingRating: PendingRating = {
+                ...input.rating,
+                id: crypto.randomUUID(),
+                professor: professorId,
+                postDate: new Date().toISOString(),
+                status: "Failed",
+                error: null,
+                analyzedScores: null,
+                anonymousIdentifier: await ctx.env.anonymousIdDao.getIdentifier(),
+            };
 
             const existingPendingProfessors = await ctx.env.kvDao.getAllPendingProfessors();
             const duplicatePendingProfessor = existingPendingProfessors.find(
-                (prof) =>
-                    prof.firstName === professor.firstName && prof.lastName === professor.lastName,
+                (prof) => prof.firstName === input.firstName && prof.lastName === input.lastName,
             );
+            if (duplicatePendingProfessor) {
+                pendingRating.professor = duplicatePendingProfessor.id;
+                assertNotDuplicateRating(duplicatePendingProfessor.reviews, pendingRating.rating);
+            }
+
+            await moderatePendingRating(pendingRating, ctx);
+            pendingRating.status = "Successful";
 
             if (duplicatePendingProfessor) {
-                const [[courseName, reviews]] = Object.entries(professor.reviews);
-                addRatingToProfessor(duplicatePendingProfessor, reviews[0], courseName);
+                addRatingToProfessor(duplicatePendingProfessor, pendingRating, courseName);
                 duplicatePendingProfessor.scheduleMatch =
                     await analyzePendingProfessorScheduleMatch(
                         ctx.env.scheduleClient,
                         duplicatePendingProfessor,
                     );
                 await ctx.env.kvDao.putPendingProfessor(duplicatePendingProfessor);
+                await ctx.env.kvDao.addRatingLog(pendingRating);
             } else {
+                // Start empty and add the rating through the shared helper, so `courses`, stats
+                // and tags all come from `reviews` (a hand-built record once stored
+                // `courses: ["BUS"]`).
+                const professor: PendingProfessor = emptyProfessor({
+                    id: professorId,
+                    firstName: input.firstName,
+                    lastName: input.lastName,
+                    department: input.department,
+                });
+                addRatingToProfessor(professor, pendingRating, courseName);
                 professor.scheduleMatch = await analyzePendingProfessorScheduleMatch(
                     ctx.env.scheduleClient,
                     professor,
                 );
                 await ctx.env.kvDao.putPendingProfessor(professor);
+                await ctx.env.kvDao.addRatingLog(pendingRating);
 
-                const [[courseName]] = Object.entries(professor.reviews);
                 const allPending = await ctx.env.kvDao.getAllPendingProfessors();
                 await ctx.env.notificationDAO.notify(
                     pendingProfessorNotification(

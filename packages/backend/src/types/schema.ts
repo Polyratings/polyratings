@@ -4,7 +4,10 @@ import {
     DEPARTMENT_LIST,
     GRADES,
     GRADE_LEVELS,
+    MAX_EMAIL_LENGTH,
     MAX_PROFESSOR_TAGS_PER_RATING,
+    MAX_RATING_LENGTH,
+    MAX_REPORT_REASON_LENGTH,
     PENDING_RATING_STATUSES,
     PROFESSOR_TAGS,
 } from "@backend/utils/const";
@@ -24,6 +27,14 @@ export const ratingBaseParser = z.object({
     anonymousIdentifier: z.optional(z.string()),
 });
 export type RatingBase = z.infer<typeof ratingBaseParser>;
+
+/**
+ * Public rating input. Adds the length limit and drops `anonymousIdentifier`, which the server
+ * sets; Zod strips the key if a client sends it.
+ */
+export const ratingInputParser = ratingBaseParser.omit({ anonymousIdentifier: true }).extend({
+    rating: z.string().trim().min(1).max(MAX_RATING_LENGTH),
+});
 
 export const ratingParser = ratingBaseParser.extend({
     id: z.uuid(),
@@ -128,6 +139,11 @@ export const reportParser = z.object({
     email: z.nullable(z.string()),
     reason: z.string(),
     anonymousIdentifier: z.optional(z.string()),
+});
+/** Public report input. `anonymousIdentifier` is set by the server. */
+export const reportInputParser = z.object({
+    email: z.string().trim().max(MAX_EMAIL_LENGTH).nullable(),
+    reason: z.string().trim().max(MAX_REPORT_REASON_LENGTH),
 });
 export const ratingReportParser = z.object({
     ratingId: z.uuid(),

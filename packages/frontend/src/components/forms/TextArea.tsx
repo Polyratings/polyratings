@@ -8,6 +8,7 @@ export type TextAreaProps = {
     error?: string;
     className?: string;
     placeholder?: string;
+    maxLength?: number;
     wrapperClassName?: string;
     "aria-describedby"?: string;
 };

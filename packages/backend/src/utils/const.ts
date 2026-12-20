@@ -156,6 +156,15 @@ export type BulkKeyMap = {
     reports: RatingReport[];
 };
 
+// Input limits for public submissions. Only input parsers apply them; stored records are read
+// without them so older, longer entries still parse.
+/** Covers 99.97% of stored ratings (the longest few are well past any normal review). */
+export const MAX_RATING_LENGTH = 5000;
+export const MAX_REPORT_REASON_LENGTH = 600;
+/** RFC 5321 path limit. */
+export const MAX_EMAIL_LENGTH = 254;
+export const MAX_PROFESSOR_NAME_LENGTH = 100;
+
 // Grouped toggles (format / materials / policies / in-class) make a hard 3-cap feel
 // stingy once Flexible|Inflexible pairs are involved; 5 keeps a limit without
 // forcing users to drop obvious attributes.
