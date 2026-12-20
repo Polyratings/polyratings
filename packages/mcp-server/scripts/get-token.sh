@@ -36,10 +36,17 @@ read -rp "Username: " USERNAME
 read -rsp "Password: " PASSWORD
 echo
 
-RESPONSE=$(curl -s -X POST "${BACKEND_URL}/auth.login" \
-    -H "Content-Type: application/json" \
-    -d "$(jq -n --arg username "${USERNAME}" --arg password "${PASSWORD}" \
-        '{ username: $username, password: $password }')")
+# Build and send the body over a pipe, reading credentials from the environment,
+# so the password never appears in any process's arguments (visible in `ps`).
+RESPONSE=$(PR_USERNAME="$USERNAME" PR_PASSWORD="$PASSWORD" \
+    jq -n '{ username: env.PR_USERNAME, password: env.PR_PASSWORD }' |
+    curl -sS -X POST "${BACKEND_URL}/auth.login" \
+        -H "Content-Type: application/json" \
+        --data-binary @-) || {
+    echo "Request to ${BACKEND_URL}/auth.login failed (see the curl error above)." >&2
+    exit 1
+}
+unset PASSWORD
 
 # tRPC wraps the result in {"result":{"data":"<jwt>"}}
 # `|| true` keeps set -e from exiting before the "Login failed" message below.

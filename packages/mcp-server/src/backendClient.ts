@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCProxyClient, httpLink } from "@trpc/client";
+import { createTRPCProxyClient, httpLink, TRPCClientError } from "@trpc/client";
 import type { AppRouter } from "@backend/index";
 // Resolve at runtime through the workspace link (not the "@backend/..." tsconfig alias,
 // which tsx only erases for type-only imports).
@@ -30,6 +30,18 @@ function getEnv() {
         });
     }
     return cachedEnv;
+}
+
+export interface Page<T> {
+    total: number;
+    offset: number;
+    limit: number;
+    hasMore: boolean;
+    items: T[];
+}
+
+function emptyPage<T>(offset: number, limit: number, total = 0): Page<T> {
+    return { total, offset, limit, hasMore: false, items: [] };
 }
 
 export type PolyratingsClient = ReturnType<typeof createTRPCProxyClient<AppRouter>>;
@@ -98,12 +110,19 @@ export async function listProfessors(input: ListProfessorsInput = {}) {
 
     const offset = input.offset ?? 0;
     const limit = input.limit ?? 50;
-    return result.slice(offset, offset + limit).map((prof) => ({
+    const items = result.slice(offset, offset + limit).map((prof) => ({
         id: prof.id,
         name: `${prof.lastName}, ${prof.firstName}`,
         department: prof.department,
         overallRating: typeof prof.overallRating === "number" ? prof.overallRating : null,
     }));
+    return {
+        total: result.length,
+        offset,
+        limit,
+        hasMore: offset + items.length < result.length,
+        items,
+    } satisfies Page<(typeof items)[number]>;
 }
 
 export async function getProfessor(id: string) {
@@ -128,6 +147,7 @@ const reportEntrySchema = z.object({
     professorId: z.string(),
     ratingId: z.string(),
     reports: z.array(z.unknown()),
+    scheduleMatch: z.unknown().optional(),
 });
 
 const ratingEntrySchema = z
@@ -168,15 +188,22 @@ function findRatingInProfessor(
 export async function listReportedRatings(
     authToken: string,
     input: ListReportedRatingsInput = {},
-): Promise<unknown[]> {
+): Promise<Page<unknown>> {
     const client = getAdminClient(authToken);
     const reportKeys = await client.admin.getBulkKeys.query("reports");
-    if (reportKeys.length === 0) return [];
 
     const offset = input.offset ?? 0;
     const limit = Math.min(input.limit ?? 50, MAX_BULK_VALUE_KEYS);
+    const total = reportKeys.length;
     const pagedKeys = reportKeys.slice(offset, offset + limit);
-    if (pagedKeys.length === 0) return [];
+    if (pagedKeys.length === 0) return emptyPage(offset, limit, total);
+    const page = (items: unknown[]): Page<unknown> => ({
+        total,
+        offset,
+        limit,
+        hasMore: offset + pagedKeys.length < total,
+        items,
+    });
 
     const reportValues = await client.admin.getBulkValues.mutate({
         bulkKey: "reports",
@@ -186,7 +213,7 @@ export async function listReportedRatings(
         .map((entry) => reportEntrySchema.safeParse(unwrapBulkEntry(entry)))
         .flatMap((parsed) => (parsed.success ? [parsed.data] : []));
 
-    if (reports.length === 0) return [];
+    if (reports.length === 0) return page([]);
 
     const uniqueProfessorIds = [...new Set(reports.map((r) => r.professorId))];
     const { professors } = await client.admin.getProfessors.query({ ids: uniqueProfessorIds });
@@ -229,27 +256,32 @@ export async function listReportedRatings(
         }
     }
 
-    return reports.map((report) => {
-        const professor = professorById.get(report.professorId) ?? null;
-        const found = foundByRatingId.get(report.ratingId) ?? null;
-        return {
-            ratingId: report.ratingId,
-            professorId: report.professorId,
-            professorName: professor
-                ? `${String(professor.lastName ?? "")}, ${String(professor.firstName ?? "")}`
-                : null,
-            professorDepartment: professor ? (professor.department ?? null) : null,
-            rating: found?.rating.rating ?? null,
-            ratingCourse: found?.course ?? null,
-            ratingBy:
-                found?.rating.anonymousIdentifier ?? anonByRatingId.get(report.ratingId) ?? null,
-            ratingOverall: found?.rating.overallRating ?? null,
-            ratingPresentsMaterialClearly: found?.rating.presentsMaterialClearly ?? null,
-            ratingRecognizesStudentDifficulties:
-                found?.rating.recognizesStudentDifficulties ?? null,
-            reports: report.reports,
-        };
-    });
+    return page(
+        reports.map((report) => {
+            const professor = professorById.get(report.professorId) ?? null;
+            const found = foundByRatingId.get(report.ratingId) ?? null;
+            return {
+                ratingId: report.ratingId,
+                professorId: report.professorId,
+                professorName: professor
+                    ? `${String(professor.lastName ?? "")}, ${String(professor.firstName ?? "")}`
+                    : null,
+                professorDepartment: professor ? (professor.department ?? null) : null,
+                rating: found?.rating.rating ?? null,
+                ratingCourse: found?.course ?? null,
+                ratingBy:
+                    found?.rating.anonymousIdentifier ??
+                    anonByRatingId.get(report.ratingId) ??
+                    null,
+                ratingOverall: found?.rating.overallRating ?? null,
+                ratingPresentsMaterialClearly: found?.rating.presentsMaterialClearly ?? null,
+                ratingRecognizesStudentDifficulties:
+                    found?.rating.recognizesStudentDifficulties ?? null,
+                scheduleMatch: report.scheduleMatch ?? null,
+                reports: report.reports,
+            };
+        }),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -281,17 +313,31 @@ export async function submitPendingUnderExisting(
         );
     }
 
-    const dest = await client.professors.get.query({ id: input.destProfessorId });
-    if (!dest) {
-        throw new Error(`Destination professor ${input.destProfessorId} not found.`);
-    }
+    const notFound = new Error(`Destination professor ${input.destProfessorId} not found.`);
+    const dest = await client.professors.get
+        .query({ id: input.destProfessorId })
+        .catch((err: unknown) => {
+            if (err instanceof TRPCClientError && err.data?.code === "NOT_FOUND") throw notFound;
+            throw err;
+        });
+    if (!dest) throw notFound;
+
+    // The backend skips ratings already on the destination (a retry after a partial
+    // run), so count only the ones it will actually copy.
+    const destRatingIds = new Set(
+        Object.values(dest.reviews ?? {})
+            .flat()
+            .map((rating) => rating.id),
+    );
 
     await client.admin.submitPendingUnderProfessor.mutate({
         destId: input.destProfessorId,
         sourceId: input.pendingProfessorId,
     });
 
-    const submitted = Object.values(pending.reviews).flat().length;
+    const submitted = Object.values(pending.reviews)
+        .flat()
+        .filter((rating) => !destRatingIds.has(rating.id)).length;
     return {
         pendingProfessorId: input.pendingProfessorId,
         destProfessorId: input.destProfessorId,

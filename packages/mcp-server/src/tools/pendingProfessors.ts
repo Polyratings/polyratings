@@ -1,13 +1,22 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getAdminClient, submitPendingUnderExisting, type Department } from "../backendClient";
-import { adminTool, runBulk } from "./helpers";
+import { adminTool, KV_SAME_KEY_WRITE_INTERVAL_MS, runBulk } from "./helpers";
 import { departmentField, nameFields, pendingProfessorIdField, professorIdField } from "./schemas";
 
 const approvePending = (token: string, id: string) =>
     getAdminClient(token).admin.approvePendingProfessor.mutate(id);
-const rejectPending = (token: string, id: string) =>
-    getAdminClient(token).admin.rejectPendingProfessor.mutate(id);
+// The backend delete is a plain KV delete that succeeds for any id, so check the
+// row exists first; otherwise a wrong id would be reported as rejected.
+const rejectPending = async (token: string, id: string) => {
+    const client = getAdminClient(token);
+    const [row] = await client.admin.getBulkValues.mutate({
+        bulkKey: "professor-queue",
+        keys: [id],
+    });
+    if (!row) throw new Error(`Pending professor ${id} not found in the pending queue.`);
+    await client.admin.rejectPendingProfessor.mutate(id);
+};
 
 export function registerPendingProfessorTools(server: McpServer): void {
     server.registerTool(
@@ -72,7 +81,8 @@ export function registerPendingProfessorTools(server: McpServer): void {
         {
             description:
                 "Approve multiple pending professor submissions in one call. Each id is processed " +
-                "sequentially against polyratings_admin_approve_pending_professor; per-id failures " +
+                "sequentially against polyratings_admin_approve_pending_professor, about one per " +
+                "second (a KV write limit), so 100 ids take close to two minutes; per-id failures " +
                 "do not abort the rest. Returns a summary with per-id success/error and aggregate " +
                 "counts. Every attached review on each pending row must pass the publication bar " +
                 "before including it here — inspect with polyratings_admin_get_pending_professors " +
@@ -92,6 +102,7 @@ export function registerPendingProfessorTools(server: McpServer): void {
                 action: "bulk-approved",
                 successKey: "approved",
                 fn: (id) => approvePending(token, id),
+                minIntervalMs: KV_SAME_KEY_WRITE_INTERVAL_MS,
             }),
         ),
     );

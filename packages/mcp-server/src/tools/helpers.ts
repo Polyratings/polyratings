@@ -64,10 +64,18 @@ export function adminTool<Args>(
     };
 }
 
+// Workers KV allows one write per second to the same key. Approving a pending
+// professor or removing a live rating rewrites the shared `all` professor index
+// (and often the same professor record), so those bulk tools must pace writes.
+export const KV_SAME_KEY_WRITE_INTERVAL_MS = 1100;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Sequentially applies fn to each unique id, collecting per-id success/error,
 // and returns the standard bulk summary shape used by all bulk admin tools.
-// Kept sequential on purpose: the underlying endpoints (ratings.add, pending
-// queue writes) are rate-limited and enforce duplicate-text guards.
+// Kept sequential on purpose: several endpoints read-modify-write shared KV keys,
+// so running them concurrently would lose updates. Pass minIntervalMs when each
+// call writes a shared key, so consecutive writes respect the KV write limit.
 export async function runBulk(
     ids: readonly string[],
     opts: {
@@ -75,11 +83,18 @@ export async function runBulk(
         action: string;
         successKey: string;
         fn: (id: string) => Promise<void>;
+        minIntervalMs?: number;
     },
 ): Promise<Record<string, unknown>> {
     const unique = [...new Set(ids)];
     const results: Array<Record<string, unknown>> = [];
+    let lastStart: number | null = null;
     for (const id of unique) {
+        if (opts.minIntervalMs && lastStart !== null) {
+            const wait = lastStart + opts.minIntervalMs - Date.now();
+            if (wait > 0) await sleep(wait);
+        }
+        lastStart = Date.now();
         try {
             await opts.fn(id);
             results.push({ [opts.idKey]: id, success: true });

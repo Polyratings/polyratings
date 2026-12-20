@@ -7,11 +7,17 @@ import {
     GRADES,
     listReportedRatings,
 } from "../backendClient";
-import { adminTool, runBulk } from "./helpers";
+import { adminTool, KV_SAME_KEY_WRITE_INTERVAL_MS, runBulk } from "./helpers";
 import { pagination, professorIdField, ratingIdField } from "./schemas";
 
-const keepReport = (token: string, id: string) =>
-    getAdminClient(token).admin.removeReport.mutate(id);
+// admin.removeReport is a plain KV delete that succeeds for any id, so check the
+// report exists first; otherwise a wrong id would be reported as kept.
+const keepReport = async (token: string, id: string) => {
+    const client = getAdminClient(token);
+    const [report] = await client.admin.getBulkValues.mutate({ bulkKey: "reports", keys: [id] });
+    if (!report) throw new Error(`No open report for rating ${id}.`);
+    await client.admin.removeReport.mutate(id);
+};
 const removeReport = (token: string, id: string) =>
     getAdminClient(token).admin.actOnReport.mutate(id);
 
@@ -21,7 +27,8 @@ export function registerReportedRatingTools(server: McpServer): void {
         {
             description:
                 "List currently reported ratings with enriched details (professor, department, " +
-                "rating text, ratingBy anonymous identifier, and numeric star fields). " +
+                "rating text, ratingBy anonymous identifier, numeric star fields, and the " +
+                "scheduleMatch status). Results are paged: check hasMore and total. " +
                 "Equivalent to the Reported Ratings table in the admin UI. " +
                 "Requires POLYRATINGS_ADMIN_TOKEN.",
             inputSchema: pagination(100),
@@ -141,7 +148,8 @@ export function registerReportedRatingTools(server: McpServer): void {
         {
             description:
                 "Remove multiple reported ratings in one call and clear each rating's report entry. " +
-                "Each id is processed sequentially against polyratings_admin_remove_reported_rating; " +
+                "Each id is processed sequentially against polyratings_admin_remove_reported_rating, " +
+                "about one per second (a KV write limit), so 100 ids take close to two minutes; " +
                 "per-id failures do not abort the rest. Matches the admin UI 'Remove' action applied " +
                 "to a batch. Returns a summary with per-id success/error and aggregate counts. " +
                 "Irreversible for each successful row. Requires POLYRATINGS_ADMIN_TOKEN.",
@@ -160,6 +168,7 @@ export function registerReportedRatingTools(server: McpServer): void {
                 action: "bulk-removed",
                 successKey: "removed",
                 fn: (id) => removeReport(token, id),
+                minIntervalMs: KV_SAME_KEY_WRITE_INTERVAL_MS,
             }),
         ),
     );

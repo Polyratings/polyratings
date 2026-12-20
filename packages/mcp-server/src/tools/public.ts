@@ -10,7 +10,7 @@ export function registerPublicTools(server: McpServer): void {
         {
             description:
                 "Search and list Cal Poly professors. Returns truncated professor records " +
-                "(id, name, department, overall rating). " +
+                "(id, name, department, overall rating) in a page: check hasMore and total. " +
                 "Use polyratings_get_professor to fetch full details including reviews.",
             inputSchema: {
                 search: z
@@ -49,7 +49,7 @@ export function registerPublicTools(server: McpServer): void {
         {
             description: "Fetch multiple professors by their IDs in a single batch request.",
             inputSchema: {
-                ids: z.array(z.uuid()).describe("Array of professor UUIDs"),
+                ids: z.array(z.uuid()).min(1).max(100).describe("Professor UUIDs (1-100)"),
             },
             annotations: { readOnlyHint: true, openWorldHint: false },
         },
