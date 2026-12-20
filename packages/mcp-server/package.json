@@ -1,7 +1,7 @@
 {
     "name": "@polyratings/mcp-server",
     "version": "0.0.1",
-    "description": "Local MCP server for read-only Polyratings queries and admin inspection.",
+    "description": "Local MCP server for Polyratings queries and admin moderation (write tools opt-in).",
     "private": true,
     "scripts": {
         "dev": "tsx src/index.ts",

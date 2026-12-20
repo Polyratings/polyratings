@@ -13,6 +13,7 @@ Local MCP server that exposes public read-only tools over the Polyratings backen
 |----------|----------|-------------|
 | `POLYRATINGS_BACKEND_URL` | Yes | URL of the Polyratings backend, e.g. `https://api-prod.polyratings.org` |
 | `POLYRATINGS_ADMIN_TOKEN` | No | JWT for admin tools. See [Admin Authentication](#admin-authentication). |
+| `POLYRATINGS_MCP_ALLOW_WRITES` | No | Set to `1` to register tools that change data (approve, reject, remove, merge, edit). Off by default. See [Write tools](#write-tools). |
 
 ## Running
 
@@ -76,6 +77,10 @@ npm run dev
 ### 3. Refresh when expired
 
 Tokens expire after 2 hours. Re-run `./scripts/get-token.sh`, update your config, and restart the MCP server (in Cursor, reload the server or the window). A running server keeps the environment it was started with, so it won't see a new token until it restarts.
+
+## Write tools
+
+By default the server registers only read-only tools, even with an admin token. Rating text and report reasons come from anonymous users and reach the model verbatim, so a malicious report could try to talk an agent into removing or approving things. To moderate through MCP, set `POLYRATINGS_MCP_ALLOW_WRITES=1` for that session, and keep your client asking for confirmation before each write tool call (don't auto-approve them).
 
 ## Tools
 
