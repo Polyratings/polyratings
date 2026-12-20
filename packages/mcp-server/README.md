@@ -91,7 +91,7 @@ Tokens expire after 2 hours. Re-run `./scripts/get-token.sh`, update your config
 - `polyratings_admin_get_pending_professors` – List pending professors awaiting approval.
 - `polyratings_admin_approve_pending_professor` – Approve a pending submission (promotes it, plus all attached reviews, to live).
 - `polyratings_admin_reject_pending_professor` – Reject and delete a pending submission.
-- `polyratings_admin_bulk_approve_pending` – Approve many pending submissions in one call (sequential at about one per second to respect the Workers KV write limit, per-id success/error summary).
+- `polyratings_admin_bulk_approve_pending` – Approve many pending submissions in one call. The backend approves up to 50 at a time with one search-index write; returns a per-id success/error summary.
 - `polyratings_admin_bulk_reject_pending` – Reject many pending submissions in one call (sequential, per-id success/error summary).
 - `polyratings_admin_change_pending_professor_name` – Fix first/last name on a pending row before approval.
 - `polyratings_admin_change_pending_professor_dept` – Fix department code on a pending row before approval.
@@ -105,7 +105,7 @@ Tokens expire after 2 hours. Re-run `./scripts/get-token.sh`, update your config
 - `polyratings_admin_keep_reported_rating` – Keep a rating by clearing its report.
 - `polyratings_admin_remove_reported_rating` – Remove a reported rating and clear its report.
 - `polyratings_admin_bulk_keep_reported_ratings` – Keep many reported ratings in one call (sequential, per-id success/error summary).
-- `polyratings_admin_bulk_remove_reported_ratings` – Remove many reported ratings in one call (sequential at about one per second to respect the Workers KV write limit, per-id success/error summary).
+- `polyratings_admin_bulk_remove_reported_ratings` – Remove many reported ratings in one call. The backend removes up to 50 at a time, writing each affected professor and the search index once; returns a per-id success/error summary.
 - `polyratings_admin_patch_rating` – Correct a live rating's course, grade, grade level or course type at the author's request.
 - `polyratings_admin_get_ratings_by_anon_id` – List a professor's ratings by one anonymous author.
 - `polyratings_admin_remove_ratings_bulk` – Remove several ratings from one professor in a single backend write.

@@ -7,16 +7,12 @@ import {
     GRADES,
     listReportedRatings,
 } from "../backendClient";
-import { adminTool, KV_SAME_KEY_WRITE_INTERVAL_MS, runBulk } from "./helpers";
+import { adminTool, runBulk, runBulkChunks } from "./helpers";
 import { pagination, professorIdField, ratingIdField } from "./schemas";
 
-// admin.removeReport is a plain KV delete that succeeds for any id, so check the
-// report exists first; otherwise a wrong id would be reported as kept.
 const keepReport = async (token: string, id: string) => {
-    const client = getAdminClient(token);
-    const [report] = await client.admin.getBulkValues.mutate({ bulkKey: "reports", keys: [id] });
-    if (!report) throw new Error(`No open report for rating ${id}.`);
-    await client.admin.removeReport.mutate(id);
+    const { removed } = await getAdminClient(token).admin.removeReport.mutate(id);
+    if (!removed) throw new Error(`No open report for rating ${id}.`);
 };
 const removeReport = (token: string, id: string) =>
     getAdminClient(token).admin.actOnReport.mutate(id);
@@ -148,9 +144,9 @@ export function registerReportedRatingTools(server: McpServer): void {
         {
             description:
                 "Remove multiple reported ratings in one call and clear each rating's report entry. " +
-                "Each id is processed sequentially against polyratings_admin_remove_reported_rating, " +
-                "about one per second (a KV write limit), so 100 ids take close to two minutes; " +
-                "per-id failures do not abort the rest. Matches the admin UI 'Remove' action applied " +
+                "The backend removes up to 50 at a time, writing each affected professor and the " +
+                "search index once; ids with no open report are reported as failures without " +
+                "aborting the rest. Matches the admin UI 'Remove' action applied " +
                 "to a batch. Returns a summary with per-id success/error and aggregate counts. " +
                 "Irreversible for each successful row. Requires POLYRATINGS_ADMIN_TOKEN.",
             inputSchema: {
@@ -163,12 +159,22 @@ export function registerReportedRatingTools(server: McpServer): void {
             annotations: { readOnlyHint: false, openWorldHint: false },
         },
         adminTool("Failed to bulk remove reported ratings", ({ ratingIds }, token) =>
-            runBulk(ratingIds, {
+            runBulkChunks(ratingIds, {
                 idKey: "ratingId",
                 action: "bulk-removed",
                 successKey: "removed",
-                fn: (id) => removeReport(token, id),
-                minIntervalMs: KV_SAME_KEY_WRITE_INTERVAL_MS,
+                fn: async (chunk) => {
+                    const { removed, alreadyGone, notFound } =
+                        await getAdminClient(token).admin.actOnReportsBulk.mutate(chunk);
+                    // A report whose rating was already deleted is cleared, which is the
+                    // outcome the caller wanted, so count it as success.
+                    return {
+                        succeeded: [...removed, ...alreadyGone],
+                        failed: Object.fromEntries(
+                            notFound.map((id) => [id, "No open report for this rating."]),
+                        ),
+                    };
+                },
             }),
         ),
     );

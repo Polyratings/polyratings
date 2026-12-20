@@ -1,21 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getAdminClient, submitPendingUnderExisting, type Department } from "../backendClient";
-import { adminTool, KV_SAME_KEY_WRITE_INTERVAL_MS, runBulk } from "./helpers";
+import { adminTool, runBulk, runBulkChunks } from "./helpers";
 import { departmentField, nameFields, pendingProfessorIdField, professorIdField } from "./schemas";
 
 const approvePending = (token: string, id: string) =>
     getAdminClient(token).admin.approvePendingProfessor.mutate(id);
-// The backend delete is a plain KV delete that succeeds for any id, so check the
-// row exists first; otherwise a wrong id would be reported as rejected.
 const rejectPending = async (token: string, id: string) => {
-    const client = getAdminClient(token);
-    const [row] = await client.admin.getBulkValues.mutate({
-        bulkKey: "professor-queue",
-        keys: [id],
-    });
-    if (!row) throw new Error(`Pending professor ${id} not found in the pending queue.`);
-    await client.admin.rejectPendingProfessor.mutate(id);
+    const { rejected } = await getAdminClient(token).admin.rejectPendingProfessor.mutate(id);
+    if (!rejected) throw new Error(`Pending professor ${id} not found in the pending queue.`);
 };
 
 export function registerPendingProfessorTools(server: McpServer): void {
@@ -80,10 +73,9 @@ export function registerPendingProfessorTools(server: McpServer): void {
         "polyratings_admin_bulk_approve_pending",
         {
             description:
-                "Approve multiple pending professor submissions in one call. Each id is processed " +
-                "sequentially against polyratings_admin_approve_pending_professor, about one per " +
-                "second (a KV write limit), so 100 ids take close to two minutes; per-id failures " +
-                "do not abort the rest. Returns a summary with per-id success/error and aggregate " +
+                "Approve multiple pending professor submissions in one call. The backend approves " +
+                "up to 50 at a time with a single search-index write; ids not in the pending " +
+                "queue are reported as failures without aborting the rest. Returns a summary with per-id success/error and aggregate " +
                 "counts. Every attached review on each pending row must pass the publication bar " +
                 "before including it here — inspect with polyratings_admin_get_pending_professors " +
                 "first. Irreversible for each successful row. Requires POLYRATINGS_ADMIN_TOKEN.",
@@ -97,12 +89,22 @@ export function registerPendingProfessorTools(server: McpServer): void {
             annotations: { readOnlyHint: false, openWorldHint: false },
         },
         adminTool("Failed to bulk approve pending professors", ({ pendingProfessorIds }, token) =>
-            runBulk(pendingProfessorIds, {
+            runBulkChunks(pendingProfessorIds, {
                 idKey: "pendingProfessorId",
                 action: "bulk-approved",
                 successKey: "approved",
-                fn: (id) => approvePending(token, id),
-                minIntervalMs: KV_SAME_KEY_WRITE_INTERVAL_MS,
+                fn: async (chunk) => {
+                    const { approved, notFound } =
+                        await getAdminClient(token).admin.approvePendingProfessorsBulk.mutate(
+                            chunk,
+                        );
+                    return {
+                        succeeded: approved,
+                        failed: Object.fromEntries(
+                            notFound.map((id) => [id, "Not found in the pending queue."]),
+                        ),
+                    };
+                },
             }),
         ),
     );

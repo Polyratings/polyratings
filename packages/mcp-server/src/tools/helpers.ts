@@ -64,44 +64,20 @@ export function adminTool<Args>(
     };
 }
 
-// Workers KV allows one write per second to the same key. Approving a pending
-// professor or removing a live rating rewrites the shared `all` professor index
-// (and often the same professor record), so those bulk tools must pace writes.
-export const KV_SAME_KEY_WRITE_INTERVAL_MS = 1100;
+// Workers KV allows one write per second to the same key. Each backend bulk call writes
+// the shared `all` professor index once, so consecutive chunks must be spaced out.
+const KV_SAME_KEY_WRITE_INTERVAL_MS = 1100;
+// Backend bulk endpoints accept at most this many ids per call.
+const BACKEND_BULK_CHUNK = 50;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Sequentially applies fn to each unique id, collecting per-id success/error,
-// and returns the standard bulk summary shape used by all bulk admin tools.
-// Kept sequential on purpose: several endpoints read-modify-write shared KV keys,
-// so running them concurrently would lose updates. Pass minIntervalMs when each
-// call writes a shared key, so consecutive writes respect the KV write limit.
-export async function runBulk(
-    ids: readonly string[],
-    opts: {
-        idKey: string;
-        action: string;
-        successKey: string;
-        fn: (id: string) => Promise<void>;
-        minIntervalMs?: number;
-    },
-): Promise<Record<string, unknown>> {
-    const unique = [...new Set(ids)];
-    const results: Array<Record<string, unknown>> = [];
-    let lastStart: number | null = null;
-    for (const id of unique) {
-        if (opts.minIntervalMs && lastStart !== null) {
-            const wait = lastStart + opts.minIntervalMs - Date.now();
-            if (wait > 0) await sleep(wait);
-        }
-        lastStart = Date.now();
-        try {
-            await opts.fn(id);
-            results.push({ [opts.idKey]: id, success: true });
-        } catch (err) {
-            results.push({ [opts.idKey]: id, success: false, error: formatError(err) });
-        }
-    }
+type BulkResult = Record<string, unknown>;
+
+function summarize(
+    opts: { action: string; successKey: string },
+    results: BulkResult[],
+): Record<string, unknown> {
     const succeeded = results.filter((r) => r.success).length;
     return {
         action: opts.action,
@@ -110,4 +86,66 @@ export async function runBulk(
         failed: results.length - succeeded,
         results,
     };
+}
+
+// Sequentially applies fn to each unique id, collecting per-id success/error, and returns
+// the standard bulk summary shape. For endpoints that only touch their own key (keep a
+// report, reject a pending row); anything that writes the shared index uses runBulkChunks.
+export async function runBulk(
+    ids: readonly string[],
+    opts: {
+        idKey: string;
+        action: string;
+        successKey: string;
+        fn: (id: string) => Promise<void>;
+    },
+): Promise<Record<string, unknown>> {
+    const results: BulkResult[] = [];
+    for (const id of new Set(ids)) {
+        try {
+            await opts.fn(id);
+            results.push({ [opts.idKey]: id, success: true });
+        } catch (err) {
+            results.push({ [opts.idKey]: id, success: false, error: formatError(err) });
+        }
+    }
+    return summarize(opts, results);
+}
+
+// Runs a backend bulk endpoint over ids in chunks of BACKEND_BULK_CHUNK, waiting between
+// chunks to respect the KV write limit, and returns the standard bulk summary shape.
+export async function runBulkChunks(
+    ids: readonly string[],
+    opts: {
+        idKey: string;
+        action: string;
+        successKey: string;
+        fn: (chunk: string[]) => Promise<{ succeeded: string[]; failed: Record<string, string> }>;
+    },
+): Promise<Record<string, unknown>> {
+    const unique = [...new Set(ids)];
+    const results: BulkResult[] = [];
+    for (let start = 0; start < unique.length; start += BACKEND_BULK_CHUNK) {
+        if (start > 0) await sleep(KV_SAME_KEY_WRITE_INTERVAL_MS);
+        const chunk = unique.slice(start, start + BACKEND_BULK_CHUNK);
+        try {
+            const { succeeded, failed } = await opts.fn(chunk);
+            const ok = new Set(succeeded);
+            for (const id of chunk) {
+                results.push(
+                    ok.has(id)
+                        ? { [opts.idKey]: id, success: true }
+                        : {
+                              [opts.idKey]: id,
+                              success: false,
+                              error: failed[id] ?? "Not processed by the backend.",
+                          },
+                );
+            }
+        } catch (err) {
+            const error = formatError(err);
+            for (const id of chunk) results.push({ [opts.idKey]: id, success: false, error });
+        }
+    }
+    return summarize(opts, results);
 }

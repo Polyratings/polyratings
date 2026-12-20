@@ -160,46 +160,74 @@ export class KVDAO {
         return validatedResults;
     }
 
+    private async assertNoNameCollision(professor: Professor) {
+        const existingProfessor = await this.polyratingsNamespace.getOptional(
+            professorParser,
+            professor.id,
+        );
+        if (
+            existingProfessor &&
+            (existingProfessor.firstName !== professor.firstName ||
+                existingProfessor.lastName !== professor.lastName)
+        ) {
+            throw new Error("Possible professor collision detected");
+        }
+    }
+
     async putProfessor(
         professor: Professor,
         options?: {
             skipNameCollisionDetection?: boolean;
         },
     ) {
-        const skipNameCollisionDetection = options?.skipNameCollisionDetection ?? false;
-        // Need to check if key exists in order to not throw an error when calling `getProfessor`
-        if (
-            !skipNameCollisionDetection &&
-            (await this.polyratingsNamespace.getOptional(professorParser, professor.id))
-        ) {
-            const existingProfessor = await this.getProfessor(professor.id);
-            if (
-                existingProfessor.firstName !== professor.firstName ||
-                existingProfessor.lastName !== professor.lastName
-            ) {
-                throw new Error("Possible professor collision detected");
-            }
+        await this.putProfessors([professor], options);
+        return professor;
+    }
+
+    /**
+     * Writes each professor record, then updates the `all` search index once. Bulk admin
+     * actions use this so a batch costs one index write: Workers KV allows only one write
+     * per second to the same key, and repeated read-modify-writes of the index can lose updates.
+     */
+    async putProfessors(
+        professors: Professor[],
+        options?: {
+            skipNameCollisionDetection?: boolean;
+        },
+    ) {
+        if (professors.length === 0) return;
+        if (new Set(professors.map((professor) => professor.id)).size !== professors.length) {
+            throw new Error("putProfessors received the same professor id more than once");
+        }
+        if (!(options?.skipNameCollisionDetection ?? false)) {
+            // Check every record before writing any, so a collision leaves nothing half-written.
+            await Promise.all(professors.map((professor) => this.assertNoNameCollision(professor)));
         }
 
         // `professorParser` and `professorToTruncatedProfessor` both derive `courses` from
         // `reviews`, so the record and its list entry never store a stale value.
-        await this.polyratingsNamespace.put(professorParser, professor.id, professor);
+        await Promise.all(
+            professors.map((professor) =>
+                this.polyratingsNamespace.put(professorParser, professor.id, professor),
+            ),
+        );
 
         const profList = await this.getAllProfessors();
         // Right now we have these because of the unfortunate shape of our professor list structure.
         // TODO: Investigate better structure for the professor list
-        const professorIndex = profList.findIndex((t) => t.id === professor.id);
-        const truncatedProf = professorToTruncatedProfessor(professor);
-
-        if (professorIndex === -1) {
-            profList.push(truncatedProf);
-        } else {
-            profList[professorIndex] = truncatedProf;
+        const indexById = new Map(profList.map((entry, index) => [entry.id, index] as const));
+        for (const professor of professors) {
+            const truncatedProf = professorToTruncatedProfessor(professor);
+            const professorIndex = indexById.get(professor.id);
+            if (professorIndex === undefined) {
+                indexById.set(professor.id, profList.length);
+                profList.push(truncatedProf);
+            } else {
+                profList[professorIndex] = truncatedProf;
+            }
         }
 
         await this.putAllProfessors(profList);
-
-        return professor;
     }
 
     async removeProfessor(id: string) {
