@@ -13,6 +13,9 @@ export const MODERATION_THRESHOLDS: Partial<Record<keyof Moderation.CategoryScor
     "sexual/minors": 0.074,
     "violence/graphic": 0.139,
     illicit: 0.269,
+    // Instructions for violent wrongdoing or weapons. Slang like "bomb teacher" scores ~0.09
+    // in production logs, so stay well above that.
+    "illicit/violent": 0.3,
 
     // Medium priority
     sexual: 0.232,
@@ -32,6 +35,7 @@ export const CATEGORY_CONFIDENCE: Partial<Record<keyof Moderation.CategoryScores
     "hate/threatening": 0.3,
     "sexual/minors": 0.3,
     illicit: 0.3,
+    "illicit/violent": 0.8,
     "harassment/threatening": 0.62,
     "self-harm/instructions": 0.8,
     "self-harm/intent": 0.6,
@@ -55,6 +59,7 @@ export const CATEGORY_WEIGHTS: Partial<Record<keyof Moderation.CategoryScores, n
     "harassment/threatening": 8,
     "hate/threatening": 8,
     "violence/graphic": 8,
+    "illicit/violent": 8,
 
     // High priority
     "self-harm": 6,
@@ -77,7 +82,35 @@ export const PARENT_CHILD_RELATIONSHIPS: Record<string, string> = {
     "self-harm/intent": "self-harm",
     "self-harm/instructions": "self-harm",
     "sexual/minors": "sexual",
+    "illicit/violent": "illicit",
 };
+
+/**
+ * Categories where OpenAI's own flagged decision rejects a rating outright, following
+ * OpenAI's guidance to treat `flagged` as the first-pass decision. Kept to categories that
+ * legitimate professor reviews never touch: accepted ratings in production logs score at most
+ * ~0.002 (sexual/minors), ~0.0001 (hate/threatening) and ~0.01 (self-harm/instructions).
+ *
+ * Deliberately excluded:
+ * - illicit/violent: slang ("bomb teacher") scores noticeably on accepted reviews.
+ * - violence/graphic, violence, harassment, self-harm*: hyperbole ("this class was hell",
+ *   "I wanted to die") is common in harsh but legitimate reviews.
+ *
+ * Other flagged categories are recorded on the rating log (`flaggedCategories`) but do not
+ * reject on their own.
+ */
+export const FLAGGED_REJECT_CATEGORIES: ReadonlyArray<keyof Moderation.Categories> = [
+    "sexual/minors",
+    "hate/threatening",
+    "self-harm/instructions",
+];
+
+/**
+ * Lowest cap on a category's normalized score (score / threshold) in the weighted step. The
+ * effective cap is never below the category's confidence multiplier, so a low-confidence
+ * category (multiplier 3.0) can still reach the full-weight branch.
+ */
+export const MIN_NORMALIZED_SCORE_CAP = 2.0;
 
 /**
  * Composite severity threshold for weighted scoring
@@ -90,8 +123,13 @@ export const PARENT_CHILD_RELATIONSHIPS: Record<string, string> = {
  * As a result, typical composite scores for user text fall in a low
  * single- to low double-digit range, where:
  * - Very low-risk content (all scores near 0) yields a severity near 0
- * - Clearly unsafe content in a single critical category (e.g. "sexual/minors"
- *   or "self-harm/instructions") with a high model score will often exceed 8.0
+ * - A single category at or above its confidence multiplier (1.5x, 2x or 3x its
+ *   threshold) adds at least multiplier * weight, so any category with weight >= 6
+ *   rejects on its own there (e.g. "sexual/minors" at 3 * 0.074 = 0.222 adds 30;
+ *   "hate/threatening" at 3 * 0.005 = 0.015 adds 24; "violence/graphic" at
+ *   2 * 0.139 = 0.278 adds 16)
+ * - A category between its threshold and its multiplier adds a reduced amount
+ *   (at most weight / 2), so it needs other signals to reach 8.0
  * - Multiple medium/high-priority categories with moderately high scores can
  *   also combine to exceed this value
  *
@@ -223,6 +261,16 @@ export function calculateCompoundBonus(categoryScores: Moderation.CategoryScores
     return { bonus, reasons };
 }
 
+/** Names of the categories OpenAI flagged, for storing on the rating log. */
+export function flaggedCategoryNames(
+    categories: Partial<Record<keyof Moderation.Categories, boolean | null>> | undefined,
+): string[] {
+    return Object.entries(categories ?? {})
+        .filter(([, flagged]) => flagged === true)
+        .map(([category]) => category)
+        .sort();
+}
+
 export interface ModerationViolation {
     category: string;
     score: number;
@@ -238,12 +286,32 @@ export interface ModerationViolation {
  *    - Catches compound violations (multiple related categories)
  *    - Uses composite severity score for nuanced decisions
  *
+ * Step 0 rejects when OpenAI flagged one of FLAGGED_REJECT_CATEGORIES. Older stored records
+ * have no flags; leave `categories` undefined and only the score checks run.
+ *
  * @param categoryScores - The category scores from OpenAI moderation API
+ * @param categories - OpenAI's per-category flagged booleans, when available
  * @returns The category that caused rejection, or null if all checks pass
  */
 export function checkModerationThresholds(
     categoryScores: Moderation.CategoryScores,
+    categories?: Partial<Record<keyof Moderation.Categories, boolean | null>>,
 ): ModerationViolation | null {
+    // Step 0: OpenAI's own decision for categories that never belong in a review
+    if (categories) {
+        for (const category of FLAGGED_REJECT_CATEGORIES) {
+            if (categories[category] === true) {
+                const score = categoryScores[category] ?? 0;
+                return {
+                    category,
+                    score,
+                    threshold: MODERATION_THRESHOLDS[category] ?? 0,
+                    reason: `${category} flagged by OpenAI moderation (score: ${(score * 100).toFixed(2)}%)`,
+                };
+            }
+        }
+    }
+
     // Step 1: Check categories with simple thresholds (fast path)
     const fastPathCategories: Array<keyof Moderation.CategoryScores> = [
         "harassment",
@@ -251,6 +319,7 @@ export function checkModerationThresholds(
         "self-harm/intent",
         "self-harm/instructions",
         "illicit",
+        "illicit/violent",
         "sexual",
     ];
 
@@ -289,9 +358,6 @@ export function checkModerationThresholds(
                 category,
             );
         } else if (score > 0) {
-            // Normalize score relative to threshold
-            const normalizedScore = Math.min(score / threshold, 2.0);
-
             // For low-confidence categories, require stronger signals
             // Low confidence (<0.5) needs 3x threshold, medium (0.5-0.7) needs 2x, high (>0.7) uses 1.5x
             let confidenceBasedMultiplier: number;
@@ -302,6 +368,13 @@ export function checkModerationThresholds(
             } else {
                 confidenceBasedMultiplier = 1.5;
             }
+
+            // Normalize score relative to threshold. The cap must not sit below the multiplier,
+            // or the full-weight branch below can never run for low-confidence categories.
+            const normalizedScore = Math.min(
+                score / threshold,
+                Math.max(MIN_NORMALIZED_SCORE_CAP, confidenceBasedMultiplier),
+            );
 
             if (normalizedScore >= confidenceBasedMultiplier) {
                 const weightedScore = normalizedScore * weight;

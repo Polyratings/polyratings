@@ -42,6 +42,10 @@ export const pendingRatingParser = ratingParser.extend({
             (mod) => typeof mod === "object",
         )
         .nullable(),
+    // OpenAI's own decision, stored next to the scores so drift between it and our score
+    // policy is visible. Omitted on older logs and when moderation was unavailable.
+    moderationFlagged: z.boolean().optional(),
+    flaggedCategories: z.string().array().optional(),
     // Historical logs may still have quarter (3-digit) numbers; new submissions use courseNumParser.
     courseNum: historicalCourseNumParser,
     department: z.enum(DEPARTMENT_LIST),
