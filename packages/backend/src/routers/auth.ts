@@ -8,7 +8,7 @@ export const authRouter = t.router({
         .mutation(async ({ input: { username, password }, ctx }) => {
             const user = await ctx.env.kvDao.getUser(username);
 
-            const isAuthenticated = ctx.env.authStrategy.verifyHash(user.password, password);
+            const isAuthenticated = await ctx.env.authStrategy.verifyHash(user.password, password);
             if (!isAuthenticated) {
                 throw new TRPCError({ code: "UNAUTHORIZED" });
             }

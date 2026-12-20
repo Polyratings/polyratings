@@ -43,3 +43,21 @@ test("LOGIN: invalid credentials display server error and remain on login route"
         await expect(errorFeedback.first()).toBeVisible();
     });
 });
+
+test("LOGIN: wrong password for a known user is rejected", async ({ page }) => {
+    await page.goto("/login");
+
+    await test.step("LOGIN-5: known username with wrong password does not sign in", async () => {
+        // The local backend seeds a `local` user whose password is `password`.
+        const loginResponse = page.waitForResponse((response) =>
+            response.url().includes("auth.login"),
+        );
+        await page.getByLabel("Username").fill("local");
+        await page.getByLabel("Password").fill("not-the-password");
+        await page.getByRole("button", { name: "Continue" }).click();
+
+        expect((await loginResponse).ok()).toBe(false);
+        await expect(page).toHaveURL(/\/login$/);
+        await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
+    });
+});
