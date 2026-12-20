@@ -768,7 +768,7 @@ function ReportForm({ closeForm, professorId, ratingId }: ReportFormProps) {
     };
 
     return (
-        <form className="relative text-left" onSubmit={handleSubmit(onSubmit)}>
+        <form className="relative text-left" onSubmit={(e) => void handleSubmit(onSubmit)(e)}>
             <button
                 className={cn(
                     "absolute right-0 top-0 cursor-pointer rounded-md p-3 font-bold",

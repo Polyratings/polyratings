@@ -4,6 +4,11 @@
     "categories": {
         "correctness": "error"
     },
+    "rules": {
+        "typescript/no-misused-promises": "error",
+        "typescript/no-floating-promises": "error",
+        "typescript/await-thenable": "error"
+    },
     "env": {
         "builtin": true
     },

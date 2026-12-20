@@ -24,7 +24,7 @@ function Harness() {
     const registerField = withClearErrorOnChange(register, clearErrors);
 
     return (
-        <form onSubmit={handleSubmit(() => undefined)}>
+        <form onSubmit={(e) => void handleSubmit(() => undefined)(e)}>
             <input aria-label="Name" {...registerField("name")} />
             {errors.name ? <p role="alert">{errors.name.message}</p> : null}
             <button type="submit">Submit</button>

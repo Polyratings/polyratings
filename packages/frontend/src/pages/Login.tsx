@@ -66,7 +66,7 @@ export function Login() {
                         className="rounded-xl bg-card p-6 shadow-lg ring-1 ring-accent/40 outline-none sm:p-10"
                     >
                         <h2 className="mb-8 text-3xl font-bold tracking-tight">Sign In</h2>
-                        <form onSubmit={handleSubmit((data) => login(data))}>
+                        <form onSubmit={(e) => void handleSubmit((data) => login(data))(e)}>
                             <TextInput
                                 wrapperClassName="w-full!"
                                 label="Username"

@@ -118,9 +118,9 @@ export default {
 };
 
 // Allows for singleton execution of ensureLocalDb
-let initPromise: Promise<void>;
+let initPromise: Promise<void> | undefined;
 async function ensureLocalDb(cloudflareEnv: CloudflareEnv, polyratingsEnv: Env) {
-    if (initPromise) {
+    if (initPromise !== undefined) {
         return initPromise;
     }
     let initPromiseResolver;
