@@ -8,7 +8,10 @@ export type Context = {
     };
 };
 
-export const t = initTRPC.context<Context>().create({});
+// tRPC defaults `isDev` to true unless `process.env.NODE_ENV` is "production", which Workers never
+// set, and then returns `data.stack` to clients. Keep stacks out of responses everywhere;
+// they still reach Sentry and the console.
+export const t = initTRPC.context<Context>().create({ isDev: false });
 
 const normalizeUnknownErrors = t.middleware(async ({ next, path, type }) => {
     try {

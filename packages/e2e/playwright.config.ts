@@ -51,7 +51,8 @@ export default defineConfig({
     use: {
         baseURL,
         extraHTTPHeaders: {
-            // Backend no-ops Discord when this is set, even if beta notifications are enabled.
+            // Backend no-ops Discord when this is set, unless ENABLE_DISCORD_NOTIFICATIONS is
+            // "true" (production only, where `@write` tests are skipped).
             "x-polyratings-skip-notifications": "1",
         },
         trace: "on-first-retry",

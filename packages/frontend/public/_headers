@@ -1,0 +1,4 @@
+# Cloudflare Pages response headers. Nothing frames the site, so block framing (clickjacking).
+/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'

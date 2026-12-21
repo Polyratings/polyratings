@@ -39,10 +39,8 @@ export async function main(env: Record<string, string | undefined>, sentry?: Tou
                 copyToDev: false,
             }),
         },
-        {
-            name: "sync users",
-            task: syncKvStore("users", "POLYRATINGS_USERS", { copyToDev: false }),
-        },
+        // Users (admin password hashes) are not synced. The admin API no longer serves them, and
+        // beta/dev keep their own admin accounts.
         {
             name: "sync reports",
             task: syncKvStore("reports", "POLYRATINGS_REPORTS", { copyToDev: false }),

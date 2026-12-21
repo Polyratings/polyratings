@@ -5,9 +5,10 @@ import { TRPCError } from "@trpc/server";
 import {
     PendingRating,
     publicProfessorParser,
-    ratingBaseParser,
+    Rating,
+    ratingInputParser,
     RatingReport,
-    reportParser,
+    reportInputParser,
 } from "@backend/types/schema";
 import { DEPARTMENT_LIST } from "@backend/utils/const";
 import { courseNumParser } from "@backend/utils/courseNum";
@@ -25,11 +26,64 @@ import {
     ratingReportNotification,
 } from "@backend/utils/discordNotifications";
 
-const addRatingParser = ratingBaseParser.extend({
+const addRatingParser = ratingInputParser.extend({
     professor: z.uuid(),
     department: z.enum(DEPARTMENT_LIST),
     courseNum: courseNumParser,
 });
+
+/**
+ * Abuse protection: rejects text that was already submitted for the same professor.
+ *
+ * @throws TRPCError PRECONDITION_FAILED on a duplicate.
+ */
+export function assertNotDuplicateRating(reviews: Record<string, Rating[]>, ratingText: string) {
+    const existingRating = Object.values(reviews)
+        .flat()
+        .find((rating) => rating.rating.trim() === ratingText);
+
+    if (existingRating) {
+        throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+                "This review has already been submitted, please contact dev@polyratings.org for assistance",
+        });
+    }
+}
+
+/**
+ * Runs the rating analyzer and stores its scores on `pendingRating`. A rating over a moderation
+ * threshold is written to the rating log as Failed and rejected.
+ *
+ * @throws TRPCError PRECONDITION_FAILED when moderation rejects the rating.
+ */
+export async function moderatePendingRating(pendingRating: PendingRating, ctx: { env: Env }) {
+    const analysis = await ctx.env.ratingAnalyzer.analyzeRating(pendingRating);
+    if (!analysis) {
+        return;
+    }
+
+    pendingRating.analyzedScores = analysis.category_scores;
+    // Flagged-but-accepted ratings stay published; the flags are recorded for review.
+    pendingRating.moderationFlagged = analysis.flagged;
+    pendingRating.flaggedCategories = flaggedCategoryNames(analysis.categories);
+
+    // Check all configured moderation thresholds
+    const violation = checkModerationThresholds(analysis.category_scores, analysis.categories);
+
+    if (violation) {
+        // Store detailed violation reason for admin/debugging (not shown to user)
+        pendingRating.status = "Failed";
+        pendingRating.error = violation.reason;
+        await ctx.env.kvDao.addRatingLog(pendingRating);
+
+        throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+                "Sorry, we couldn't accept this review as written. Please keep ratings constructive and respectful.",
+        });
+    }
+}
 
 export async function addRating(input: z.infer<typeof addRatingParser>, ctx: { env: Env }) {
     // Input is a string subset of PendingRating
@@ -53,17 +107,7 @@ export async function addRating(input: z.infer<typeof addRatingParser>, ctx: { e
         });
     }
 
-    const existingRating = Object.values(professor.reviews)
-        .flat()
-        .find((rating) => rating.rating.trim() === pendingRating.rating);
-
-    if (existingRating) {
-        throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message:
-                "This review has already been submitted, please contact dev@polyratings.org for assistance",
-        });
-    }
+    assertNotDuplicateRating(professor.reviews, pendingRating.rating);
 
     // Never reject or alter the rating based on this result.
     pendingRating.scheduleMatch = await analyzeScheduleMatch({
@@ -75,30 +119,7 @@ export async function addRating(input: z.infer<typeof addRatingParser>, ctx: { e
         postDate: pendingRating.postDate,
     });
 
-    const analysis = await ctx.env.ratingAnalyzer.analyzeRating(pendingRating);
-
-    if (analysis) {
-        pendingRating.analyzedScores = analysis.category_scores;
-        // Flagged-but-accepted ratings stay published; the flags are recorded for review.
-        pendingRating.moderationFlagged = analysis.flagged;
-        pendingRating.flaggedCategories = flaggedCategoryNames(analysis.categories);
-
-        // Check all configured moderation thresholds
-        const violation = checkModerationThresholds(analysis.category_scores, analysis.categories);
-
-        if (violation) {
-            // Store detailed violation reason for admin/debugging (not shown to user)
-            pendingRating.status = "Failed";
-            pendingRating.error = violation.reason;
-            await ctx.env.kvDao.addRatingLog(pendingRating);
-
-            throw new TRPCError({
-                code: "PRECONDITION_FAILED",
-                message:
-                    "Sorry, we couldn't accept this review as written. Please keep ratings constructive and respectful.",
-            });
-        }
-    }
+    await moderatePendingRating(pendingRating, ctx);
 
     // Update rating in processing queue
     pendingRating.status = "Successful";
@@ -116,7 +137,7 @@ export const ratingsRouter = t.router({
         .output(publicProfessorParser)
         .mutation(async ({ ctx, input }) => addRating(input, ctx)),
     report: rateLimitedPublicProcedure
-        .input(reportParser.extend({ ratingId: z.uuid(), professorId: z.uuid() }))
+        .input(reportInputParser.extend({ ratingId: z.uuid(), professorId: z.uuid() }))
         .mutation(async ({ ctx, input }) => {
             let professor;
             try {

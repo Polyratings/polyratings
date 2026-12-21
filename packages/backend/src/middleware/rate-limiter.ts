@@ -1,9 +1,24 @@
 import { publicProcedure, t } from "@backend/trpc";
 import { TRPCError } from "@trpc/server";
 
+const RATE_LIMIT_MESSAGE = "Too many requests. Please wait a moment and try again.";
+
 /**
- * Enforces `env.rateLimiter` with key `${tRPC path}_${anonId}` (per procedure, per anonymous client).
- * Skips when `ctx.user` is set (admin JWT).
+ * Takes one slot from `limiter` for each key. Every key is checked (no short circuit) so each one
+ * counts the attempt.
+ *
+ * @throws TRPCError with code 'TOO_MANY_REQUESTS' if any key is over its limit.
+ */
+export async function enforceRateLimit(limiter: RateLimit, keys: string[]): Promise<void> {
+    const results = await Promise.all(keys.map((key) => limiter.limit({ key })));
+    if (results.some(({ success }) => !success)) {
+        throw new TRPCError({ message: RATE_LIMIT_MESSAGE, code: "TOO_MANY_REQUESTS" });
+    }
+}
+
+/**
+ * Enforces `env.rateLimiter` with key `${tRPC path}_${rateLimitKey}` (per procedure, per client
+ * IPv4 address or IPv6 /64). Skips when `ctx.user` is set (admin JWT).
  *
  * @throws TRPCError with code 'TOO_MANY_REQUESTS' if the rate limit is exceeded.
  */
@@ -14,18 +29,7 @@ export const rateLimitMiddleware = t.middleware(async (opts) => {
         return opts.next();
     }
 
-    const anonId = await ctx.env.anonymousIdDao.getIdentifier();
-
-    const { success } = await ctx.env.rateLimiter.limit({
-        key: `${path}_${anonId}`,
-    });
-
-    if (!success) {
-        throw new TRPCError({
-            message: "Rate limit exceeded",
-            code: "TOO_MANY_REQUESTS",
-        });
-    }
+    await enforceRateLimit(ctx.env.rateLimiter, [`${path}_${ctx.env.rateLimitKey}`]);
 
     return opts.next();
 });
