@@ -4,6 +4,7 @@ import { registerLiveProfessorTools } from "./liveProfessors";
 import { registerPendingProfessorTools } from "./pendingProfessors";
 import { registerPublicTools } from "./public";
 import { registerReportedRatingTools } from "./reportedRatings";
+import { registerScheduleTools } from "./schedule";
 
 export function writesAllowed(): boolean {
     return process.env.POLYRATINGS_MCP_ALLOW_WRITES === "1";
@@ -37,4 +38,5 @@ export function registerAllTools(server: McpServer): void {
     registerPendingProfessorTools(target);
     registerLiveProfessorTools(target);
     registerBulkInspectionTools(target);
+    registerScheduleTools(target);
 }
