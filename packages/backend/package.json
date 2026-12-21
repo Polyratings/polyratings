@@ -10,6 +10,7 @@
         "start:local": "wrangler dev",
         "build:fast": "esbuild --format=esm --define:this=self --bundle src/index.ts --outdir=dist --metafile=stats/metadata.json",
         "build": "node generateBackendTypes.js && tsc && npm run build:fast",
+        "test": "vitest run",
         "stats": "esbuild-visualizer --metadata ./stats/metadata.json --filename ./stats/stats.html",
         "deploy:prod": "wrangler deploy --env prod",
         "deploy:beta": "wrangler deploy --env beta",
@@ -32,6 +33,7 @@
         "toml": "^5.0.1",
         "tsx": "^4.23.15",
         "typescript": "~7.0.2",
+        "vitest": "^5.0.5",
         "wrangler": "^4.156.0"
     }
 }

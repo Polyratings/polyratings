@@ -63,7 +63,10 @@ export function ProcessedRatings() {
             }
             const ratingText = (row.rating ?? "").toLowerCase();
             const course = `${row.department} ${row.courseNum}`.toLowerCase();
-            const scores = Object.keys(extractAnalyzedScores(row.analyzedScores))
+            const scores = [
+                ...Object.keys(extractAnalyzedScores(row.analyzedScores)),
+                ...(row.moderationFlagged ? ["flagged", ...(row.flaggedCategories ?? [])] : []),
+            ]
                 .join(" ")
                 .toLowerCase();
             const scheduleMatch = row.scheduleMatch
@@ -186,6 +189,12 @@ export function ProcessedRatings() {
                                     </TableCell>
                                     <TableCell className="align-top whitespace-normal">
                                         <ScoreBars analyzedScores={row.analyzedScores} />
+                                        {row.moderationFlagged && (
+                                            <p className="mt-2 max-w-xs text-xs text-destructive">
+                                                OpenAI flagged:{" "}
+                                                {row.flaggedCategories?.join(", ") || "yes"}
+                                            </p>
+                                        )}
                                     </TableCell>
                                     <TableCell className="align-top">
                                         <RatingTextCell text={row.rating} />

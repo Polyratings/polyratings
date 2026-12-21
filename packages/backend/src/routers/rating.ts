@@ -12,8 +12,7 @@ import {
 import { DEPARTMENT_LIST } from "@backend/utils/const";
 import { courseNumParser } from "@backend/utils/courseNum";
 import { Env } from "@backend/env";
-import type { Moderation } from "openai/resources/moderations";
-import { checkModerationThresholds } from "@backend/utils/moderation";
+import { checkModerationThresholds, flaggedCategoryNames } from "@backend/utils/moderation";
 import {
     analyzeScheduleMatch,
     notApplicableMatch,
@@ -80,9 +79,12 @@ export async function addRating(input: z.infer<typeof addRatingParser>, ctx: { e
 
     if (analysis) {
         pendingRating.analyzedScores = analysis.category_scores;
+        // Flagged-but-accepted ratings stay published; the flags are recorded for review.
+        pendingRating.moderationFlagged = analysis.flagged;
+        pendingRating.flaggedCategories = flaggedCategoryNames(analysis.categories);
 
         // Check all configured moderation thresholds
-        const violation = checkModerationThresholds(analysis.category_scores);
+        const violation = checkModerationThresholds(analysis.category_scores, analysis.categories);
 
         if (violation) {
             // Store detailed violation reason for admin/debugging (not shown to user)
@@ -182,7 +184,8 @@ export const ratingsRouter = t.router({
                 const result = await ctx.env.ratingAnalyzer.analyzeRating(pendingForAnalysis);
                 if (result?.category_scores) {
                     const violation = checkModerationThresholds(
-                        result.category_scores as Moderation.CategoryScores,
+                        result.category_scores,
+                        result.categories,
                     );
                     if (violation) {
                         await ctx.env.kvDao.removeRating(
