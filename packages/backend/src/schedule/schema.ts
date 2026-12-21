@@ -31,3 +31,19 @@ export const scheduleMatchParser = z.object({
 });
 export type ScheduleMatch = z.infer<typeof scheduleMatchParser>;
 export type ScheduleMatchStatus = z.infer<typeof scheduleMatchStatusParser>;
+
+/**
+ * Body of the Schedule API instructor search. Lenient: only the fields the instructor lookup reads are
+ * required, and extra fields (days, time, location, status, ...) are stripped.
+ */
+export const instructorSearchResponseParser = z.object({
+    sections: z
+        .object({
+            termCode: z.string(),
+            courseKey: z.string(),
+            instructorRaw: z.string(),
+        })
+        .array(),
+    truncated: z.boolean().optional(),
+});
+export type InstructorSearchResponse = z.infer<typeof instructorSearchResponseParser>;

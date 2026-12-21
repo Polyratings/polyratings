@@ -1,4 +1,9 @@
-import { type CourseMatchResponse, courseMatchResponseParser } from "@backend/schedule/schema";
+import {
+    type CourseMatchResponse,
+    courseMatchResponseParser,
+    type InstructorSearchResponse,
+    instructorSearchResponseParser,
+} from "@backend/schedule/schema";
 
 export type ScheduleFetchResult<T> = { status: "ok"; data: T } | { status: "error" };
 
@@ -18,13 +23,21 @@ export type CourseMatchQuery = {
  */
 export const SCHEDULE_FETCH_TIMEOUT_MS = 2500;
 
+/**
+ * Instructor search backs an admin lookup, not the rating path, so it gets a longer budget
+ * than the inline course-match check.
+ */
+export const SCHEDULE_SEARCH_TIMEOUT_MS = 8000;
+
 const COURSE_MATCH_PATH = "/v1/instructors/course-match";
+const INSTRUCTOR_SEARCH_PATH = "/v1/instructors";
 
 export class ScheduleApiClient {
     constructor(
         private readonly baseUrl: string | undefined,
         private readonly apiKey: string | undefined,
         private readonly timeoutMs = SCHEDULE_FETCH_TIMEOUT_MS,
+        private readonly searchTimeoutMs = SCHEDULE_SEARCH_TIMEOUT_MS,
     ) {}
 
     get isConfigured(): boolean {
@@ -44,6 +57,7 @@ export class ScheduleApiClient {
         params: URLSearchParams,
         parse: (json: unknown) => T,
         isExpectedClientError: (status: number) => boolean = () => false,
+        timeoutMs = this.timeoutMs,
     ): Promise<ScheduleFetchResult<T>> {
         if (!this.isConfigured) {
             return { status: "error" };
@@ -55,12 +69,12 @@ export class ScheduleApiClient {
                 headers: {
                     Authorization: `Bearer ${this.apiKey}`,
                 },
-                signal: AbortSignal.timeout(this.timeoutMs),
+                signal: AbortSignal.timeout(timeoutMs),
             });
         } catch (error) {
             const reason =
                 error instanceof Error && error.name === "TimeoutError"
-                    ? `timed out after ${this.timeoutMs}ms`
+                    ? `timed out after ${timeoutMs}ms`
                     : "network error";
             // eslint-disable-next-line no-console
             console.warn(`Schedule API ${path} unavailable: ${reason}`);
@@ -113,6 +127,29 @@ export class ScheduleApiClient {
             // Until the Schedule API makes firstName optional it answers 400 when the
             // param is omitted. Expected for those professors, not a contract bug.
             (status) => status === 400 && !firstName,
+        );
+    }
+
+    /**
+     * Instructors whose schedule name contains every query word as a word prefix (accents and
+     * case ignored), across all covered terms or one `termCode`. Admin lookup only.
+     */
+    async searchInstructors(
+        query: string,
+        termCode?: string,
+    ): Promise<ScheduleFetchResult<InstructorSearchResponse>> {
+        const params = new URLSearchParams();
+        params.set("q", query);
+        if (termCode?.trim()) {
+            params.set("termCode", termCode.trim());
+        }
+
+        return this.fetchJson(
+            INSTRUCTOR_SEARCH_PATH,
+            params,
+            (json) => instructorSearchResponseParser.parse(json),
+            undefined,
+            this.searchTimeoutMs,
         );
     }
 }

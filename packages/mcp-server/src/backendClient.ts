@@ -510,3 +510,27 @@ export async function submitPendingUnderExisting(
         message: `${submitted} review(s) moved under the existing professor; pending row removed.`,
     };
 }
+
+// ---------------------------------------------------------------------------
+// Schedule lookup
+// ---------------------------------------------------------------------------
+
+export interface ScheduleInstructorSearchInput {
+    query: string;
+    termCode?: string;
+}
+
+/** Official class-schedule instructors matching `query`, grouped per instructor by the backend. */
+export async function searchScheduleInstructors(
+    token: string,
+    input: ScheduleInstructorSearchInput,
+) {
+    const result = await getAdminClient(token).admin.scheduleInstructorSearch.query(input);
+    if ("unavailable" in result) {
+        return {
+            unavailable: true,
+            note: "Schedule API unavailable (not configured, failed or timed out). Fall back to the Cal Poly directory.",
+        };
+    }
+    return result;
+}

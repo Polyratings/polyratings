@@ -94,6 +94,7 @@ By default the server registers only read-only tools, even with an admin token. 
 ### Admin tools (require `POLYRATINGS_ADMIN_TOKEN`)
 
 - `polyratings_admin_get_pending_professors` – List pending professors, sorted by name and paged. By default each row is a summary: review count, courses, `scheduleMatch`, `nameFlags` (non-ASCII, casing, whitespace), and duplicate candidates (`liveSameLastName`, `pendingSameLastName`), with accents and case ignored. Set `includeReviews: true` for full review text (up to 15 rows per page), or pass `ids` to read specific rows.
+- `polyratings_admin_schedule_instructors` – Search the official Cal Poly class schedule for instructors by name. Returns one entry per instructor: the schedule's spelling (`Last, First`, may contain accents, so ASCII-fold before using it on Polyratings), subjects, `departmentHints`, course keys and terms taught. Read-only. Goes through the backend's `admin.scheduleInstructorSearch` route, so it needs a backend deploy that includes that route; `unavailable: true` means the Schedule API is not configured or failed.
 - `polyratings_admin_approve_pending_professor` – Approve a pending submission (promotes it, plus all attached reviews, to live).
 - `polyratings_admin_reject_pending_professor` – Reject and delete a pending submission.
 - `polyratings_admin_bulk_approve_pending` – Approve many pending submissions in one call. The backend approves up to 50 at a time with one search-index write; returns a per-id success/error summary.

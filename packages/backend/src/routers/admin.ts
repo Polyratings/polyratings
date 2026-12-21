@@ -14,6 +14,7 @@ import {
 } from "@backend/utils/const";
 import { TRPCError } from "@trpc/server";
 import { analyzePendingProfessorScheduleMatch } from "@backend/schedule/analyzeScheduleMatch";
+import { hasLongSearchWord, lookupScheduleInstructors } from "@backend/schedule/instructorSearch";
 import { PendingProfessor, Professor, professorParser, RatingReport } from "@backend/types/schema";
 import { courseKeyParser } from "@backend/utils/courseNum";
 import {
@@ -33,6 +34,19 @@ const changeNameParser = z.object({
     professorId: z.uuid(),
     firstName: z.string().trim(),
     lastName: z.string().trim(),
+});
+
+const scheduleInstructorSearchParser = z.object({
+    query: z
+        .string()
+        .trim()
+        .max(100)
+        .refine(hasLongSearchWord, "query needs a word of at least 3 letters or digits"),
+    termCode: z
+        .string()
+        .trim()
+        .regex(/^\d{4}$/, "termCode is a 4-digit Cal Poly term code")
+        .optional(),
 });
 
 const lockProfessorParser = z.object({
@@ -320,6 +334,16 @@ export const adminRouter = t.router({
             );
             await ctx.env.kvDao.putPendingProfessor(professor);
         }),
+    /**
+     * Searches the official class schedule (Schedule API) for instructors by name: schedule
+     * spelling, subjects, courses and terms taught. Read-only; `unavailable` when the Schedule
+     * API is not configured or the call fails.
+     */
+    scheduleInstructorSearch: protectedProcedure
+        .input(scheduleInstructorSearchParser)
+        .query(({ ctx, input: { query, termCode } }) =>
+            lookupScheduleInstructors(ctx.env.scheduleClient, query, termCode),
+        ),
     lockProfessor: protectedProcedure
         .input(lockProfessorParser)
         .mutation(async ({ ctx, input: { professorId, locked, lockedMessage } }) => {
