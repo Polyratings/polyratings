@@ -27,6 +27,19 @@ export type DiscordNotification = {
     professorId?: string;
 };
 
+/**
+ * Escapes Discord markdown link syntax in user-supplied text so `[text](url)` masked links and
+ * `<url>` render as literal characters instead of a disguised link.
+ */
+export function escapeDiscordLinks(text: string): string {
+    return text.replace(/[\\[\]()<>]/g, "\\$&");
+}
+
+/** Escaped, truncated text for an embed field or description. */
+function userField(text: string): string {
+    return field(escapeDiscordLinks(text));
+}
+
 function field(text: string): string {
     return text.length <= FIELD_MAX ? text : `${text.slice(0, FIELD_MAX - 1)}…`;
 }
@@ -41,11 +54,11 @@ function formatPostDate(postDate: string): string {
 }
 
 function professorLabel(lastName: string, firstName: string, department: string): string {
-    return `${lastName}, ${firstName} (${department})`;
+    return `${escapeDiscordLinks(lastName)}, ${escapeDiscordLinks(firstName)} (${department})`;
 }
 
 function shortProfessorLabel(lastName: string, firstName: string): string {
-    return `${lastName}, ${firstName}`;
+    return `${escapeDiscordLinks(lastName)}, ${escapeDiscordLinks(firstName)}`;
 }
 
 function ratingSummary(course: string, rating: Pick<Rating, "overallRating" | "postDate">): string {
@@ -134,12 +147,12 @@ export function ratingReportNotification(
             description:
                 `${field(ratingSummary(course, rating))}\n\n` +
                 `**Reporter:** ${field(reporterId)}\n` +
-                `**Reason:** ${field(reporterReason)}`,
+                `**Reason:** ${userField(reporterReason)}`,
             color: COLORS.WARNING,
             url: professorPageUrl(professor.id),
             fields: [
                 { name: "Schedule match", value: field(scheduleMatchStatus), inline: false },
-                { name: "Rating", value: field(rating.rating), inline: false },
+                { name: "Rating", value: userField(rating.rating), inline: false },
                 { name: "Rating ID", value: rating.id, inline: false },
             ],
         }),
@@ -165,12 +178,12 @@ export function autoDeletedRatingNotification(
             description:
                 `Removed from ${label} after a report failed moderation.\n\n` +
                 `**Reporter:** ${field(reporterId)}\n` +
-                `**Report reason:** ${field(reporterReason)}\n` +
+                `**Report reason:** ${userField(reporterReason)}\n` +
                 `**Moderation:** ${field(moderationReason)}`,
             color: COLORS.DANGER,
             url: professorPageUrl(professor.id),
             fields: [
-                { name: "Rating", value: field(rating.rating), inline: false },
+                { name: "Rating", value: userField(rating.rating), inline: false },
                 { name: "Rating ID", value: rating.id, inline: false },
             ],
         }),
@@ -204,7 +217,7 @@ export function bulkRatingDeletionNotification(
             color: COLORS.ADMIN,
             url: professorPageUrl(professor.id),
             fields: [
-                { name: "Reason", value: field(reason), inline: false },
+                { name: "Reason", value: userField(reason), inline: false },
                 { name: "Rating IDs", value: field(idsSummary), inline: false },
             ],
         }),
@@ -229,7 +242,7 @@ export function adminRatingDeletionNotification(
             color: COLORS.ADMIN,
             url: professorPageUrl(professor.id),
             fields: [
-                { name: "Rating", value: field(rating.rating), inline: false },
+                { name: "Rating", value: userField(rating.rating), inline: false },
                 { name: "Rating ID", value: rating.id, inline: false },
             ],
         }),
@@ -264,7 +277,7 @@ export function adminRatingPatchNotification(
             color: COLORS.ADMIN,
             url: professorPageUrl(professor.id),
             fields: [
-                { name: "Reason", value: field(reason), inline: false },
+                { name: "Reason", value: userField(reason), inline: false },
                 { name: "Before", value: field(snapshotSummary(before)), inline: false },
                 { name: "After", value: field(snapshotSummary(after)), inline: false },
                 { name: "Rating ID", value: after.rating.id, inline: false },

@@ -32,10 +32,16 @@ watch_dir = [
 
 # First-class rate limits (replaces experimental `unsafe.bindings` ratelimit entries).
 # Keys are `${tRPC path}_${anonId}` in middleware, so one binding covers all public mutations.
+# LOGIN_RATE_LIMITER is separate: auth.login keys it per client address and per username.
 [[ratelimits]]
 name = "RATE_LIMITER"
 namespace_id = "1000"
 simple = { limit = 20, period = 10 } # 20 requests every 10 seconds (local / default)
+
+[[ratelimits]]
+name = "LOGIN_RATE_LIMITER"
+namespace_id = "1004"
+simple = { limit = 20, period = 10 } # 20 login attempts every 10 seconds (local / default)
 
 # Discord webhooks are opt-in outside prod (e2e write tests hit beta/dev).
 [vars]
@@ -64,6 +70,11 @@ name = "RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 20, period = 10 } # 20 requests every 10 seconds
 
+[[env.dev.ratelimits]]
+name = "LOGIN_RATE_LIMITER"
+namespace_id = "1005"
+simple = { limit = 20, period = 10 } # 20 login attempts every 10 seconds
+
 [env.beta]
 name = 'polyratings-beta-backend'
 route = { pattern = "api-beta.polyratings.org/*", zone_name = "polyratings.org" }
@@ -85,6 +96,11 @@ name = "RATE_LIMITER"
 namespace_id = "1002"
 simple = { limit = 2, period = 10 } # 2 requests every 10 seconds
 
+[[env.beta.ratelimits]]
+name = "LOGIN_RATE_LIMITER"
+namespace_id = "1006"
+simple = { limit = 5, period = 60 } # 5 login attempts per minute per IP and per username
+
 [env.prod]
 name = "polyratings-prod-backend"
 route = { pattern = "api-prod.polyratings.org/*", zone_name = "polyratings.org" }
@@ -105,6 +121,13 @@ SCHEDULE_API_URL = "https://cal-poly-schedule-scraper.cp-scraper.workers.dev"
 name = "RATE_LIMITER"
 namespace_id = "1003"
 simple = { limit = 2, period = 60 } # 2 requests every 60 seconds
+
+[[env.prod.ratelimits]]
+name = "LOGIN_RATE_LIMITER"
+namespace_id = "1007"
+# TEMPORARY: polyratings-data's dump job logs in ~27 times per run until
+# Polyratings/polyratings-data#2 merges. Drop back to 5 after that.
+simple = { limit = 60, period = 60 } # 60 login attempts per minute per IP and per username
 
 [dev]
 port = 3001

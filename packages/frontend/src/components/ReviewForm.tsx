@@ -10,7 +10,9 @@ import {
     Department,
     GRADES,
     GRADE_LEVELS,
+    MAX_PROFESSOR_NAME_LENGTH,
     MAX_PROFESSOR_TAGS_PER_RATING,
+    MAX_RATING_LENGTH,
     PROFESSOR_TAGS,
 } from "@backend/utils/const";
 import { COURSE_NUM_HINT, courseNumParser, isSemesterCourseKey } from "@backend/utils/courseNum";
@@ -106,7 +108,11 @@ const sharedReviewFields = {
     overallRating: z.string().min(1, formError(formErrors.rating)),
     recognizesStudentDifficulties: z.string().min(1, formError(formErrors.rating)),
     presentsMaterialClearly: z.string().min(1, formError(formErrors.rating)),
-    ratingText: z.string().trim().min(20, formError(formErrors.ratingText)),
+    ratingText: z
+        .string()
+        .trim()
+        .min(20, formError(formErrors.ratingText))
+        .max(MAX_RATING_LENGTH, formError(formErrors.ratingTextTooLong)),
     courseDepartment: z.enum(DEPARTMENT_LIST, formError(formErrors.coursePrefix)),
     courseNum: z
         .string()
@@ -129,8 +135,16 @@ const sharedReviewFields = {
 
 const newProfessorFormParser = z.object({
     ...sharedReviewFields,
-    professorFirstName: z.string().trim().min(1, formError(formErrors.firstName)),
-    professorLastName: z.string().trim().min(1, formError(formErrors.lastName)),
+    professorFirstName: z
+        .string()
+        .trim()
+        .min(1, formError(formErrors.firstName))
+        .max(MAX_PROFESSOR_NAME_LENGTH, formError(formErrors.nameTooLong)),
+    professorLastName: z
+        .string()
+        .trim()
+        .min(1, formError(formErrors.lastName))
+        .max(MAX_PROFESSOR_NAME_LENGTH, formError(formErrors.nameTooLong)),
     professorDepartment: z.enum(DEPARTMENT_LIST, formError(formErrors.department)),
 });
 
@@ -513,6 +527,7 @@ function ProfessorDetailsStep() {
                 <TextInput
                     label="First Name"
                     placeholder="Jane"
+                    maxLength={MAX_PROFESSOR_NAME_LENGTH}
                     wrapperClassName={fieldClassName}
                     {...registerField("professorFirstName")}
                     error={errors.professorFirstName?.message}
@@ -520,6 +535,7 @@ function ProfessorDetailsStep() {
                 <TextInput
                     label="Last Name"
                     placeholder="Mustang"
+                    maxLength={MAX_PROFESSOR_NAME_LENGTH}
                     wrapperClassName={fieldClassName}
                     {...registerField("professorLastName")}
                     error={errors.professorLastName?.message}
@@ -657,6 +673,7 @@ function ReviewStep(props: ReviewFormProps) {
                     <TextArea
                         {...registerField("ratingText")}
                         error={errors.ratingText?.message}
+                        maxLength={MAX_RATING_LENGTH}
                         wrapperClassName={fieldClassName}
                         label="Written review"
                     />

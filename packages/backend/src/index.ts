@@ -16,6 +16,7 @@ import { buildSitemapXml } from "./utils/sitemap";
 import { mapInBatches } from "./utils/chunkArray";
 import { AnonymousIdDao } from "./dao/anonymous-id-dao";
 import { SKIP_NOTIFICATIONS_HEADER } from "./dao/discord-notification-dao";
+import { rateLimitAddress } from "./utils/clientIp";
 
 export const appRouter = t.router({
     professors: professorRouter,
@@ -40,11 +41,17 @@ export default {
         // this does not get populated in Miniflare during actual local instances.
         const isDeployed = request.headers.get("CF-Ray") != null;
 
-        const HASHED_IP = await AnonymousIdDao.hashIp(
-            request.headers.get("CF-Connecting-IP") ?? "",
-        );
+        const clientIp = request.headers.get("CF-Connecting-IP") ?? "";
+        const HASHED_IP = await AnonymousIdDao.hashIp(clientIp);
+        // Rate limits key IPv6 clients on their /64 so rotating addresses inside it does not help.
+        const RATE_LIMIT_KEY = await AnonymousIdDao.hashIp(rateLimitAddress(clientIp));
 
-        const cloudflareEnv = getCloudflareEnv({ HASHED_IP, IS_DEPLOYED: isDeployed, ...rawEnv });
+        const cloudflareEnv = getCloudflareEnv({
+            HASHED_IP,
+            RATE_LIMIT_KEY,
+            IS_DEPLOYED: isDeployed,
+            ...rawEnv,
+        });
         const skipNotifications = request.headers.get(SKIP_NOTIFICATIONS_HEADER) === "1";
         const executionCtx = cloudflareCtx as unknown as ExecutionContext;
         const polyratingsEnv = new Env(cloudflareEnv, {
@@ -118,9 +125,9 @@ export default {
 };
 
 // Allows for singleton execution of ensureLocalDb
-let initPromise: Promise<void>;
+let initPromise: Promise<void> | undefined;
 async function ensureLocalDb(cloudflareEnv: CloudflareEnv, polyratingsEnv: Env) {
-    if (initPromise) {
+    if (initPromise !== undefined) {
         return initPromise;
     }
     let initPromiseResolver;

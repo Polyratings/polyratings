@@ -120,7 +120,7 @@ describe("form wrappers (accessibility)", () => {
                 defaultValues: { overallRating: "" },
             });
             return (
-                <form onSubmit={handleSubmit((data) => onSubmit(data))}>
+                <form onSubmit={(e) => void handleSubmit((data) => onSubmit(data))(e)}>
                     <Select
                         label="Overall Rating"
                         options={[4, 3, 2, 1, 0].map((n) => ({
@@ -253,7 +253,7 @@ describe("form wrappers (accessibility)", () => {
                 defaultValues: { department: "" },
             });
             return (
-                <form onSubmit={handleSubmit((data) => onSubmit(data))}>
+                <form onSubmit={(e) => void handleSubmit((data) => onSubmit(data))(e)}>
                     <Combobox
                         label="Department"
                         options={[
@@ -377,7 +377,7 @@ describe("form wrappers (accessibility)", () => {
                 defaultValues: { overallRating: "" },
             });
             return (
-                <form onSubmit={handleSubmit((data) => onSubmit(data))}>
+                <form onSubmit={(e) => void handleSubmit((data) => onSubmit(data))(e)}>
                     <StarRatingInput
                         label="Overall Rating"
                         {...register("overallRating")}

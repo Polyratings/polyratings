@@ -18,6 +18,7 @@ import { SubmitHandler, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { inferProcedureOutput } from "@trpc/server";
 import { AppRouter } from "@backend/index";
+import { MAX_EMAIL_LENGTH, MAX_REPORT_REASON_LENGTH } from "@backend/utils/const";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
     TextArea,
@@ -732,8 +733,17 @@ const reportFormParser = z.object({
         .string()
         .optional()
         .transform((val) => (val === "" ? undefined : val))
-        .pipe(z.email(formError(formErrors.email)).optional()),
-    reason: z.string().trim().min(1, formError(formErrors.reportReason)),
+        .pipe(
+            z
+                .email(formError(formErrors.email))
+                .max(MAX_EMAIL_LENGTH, formError(formErrors.emailTooLong))
+                .optional(),
+        ),
+    reason: z
+        .string()
+        .trim()
+        .min(1, formError(formErrors.reportReason))
+        .max(MAX_REPORT_REASON_LENGTH, formError(formErrors.reportReasonTooLong)),
 });
 
 type ReportFormInputs = z.infer<typeof reportFormParser>;
@@ -768,7 +778,7 @@ function ReportForm({ closeForm, professorId, ratingId }: ReportFormProps) {
     };
 
     return (
-        <form className="relative text-left" onSubmit={handleSubmit(onSubmit)}>
+        <form className="relative text-left" onSubmit={(e) => void handleSubmit(onSubmit)(e)}>
             <button
                 className={cn(
                     "absolute right-0 top-0 cursor-pointer rounded-md p-3 font-bold",
@@ -786,6 +796,7 @@ function ReportForm({ closeForm, professorId, ratingId }: ReportFormProps) {
                 wrapperClassName="w-full!"
                 label="Email (Optional)"
                 placeholder="name@example.com"
+                maxLength={MAX_EMAIL_LENGTH}
                 error={errors.email?.message}
                 {...registerField("email")}
             />
@@ -794,6 +805,7 @@ function ReportForm({ closeForm, professorId, ratingId }: ReportFormProps) {
                 placeholder="This Review was offensive and contained inappropriate language."
                 wrapperClassName="mt-2"
                 className="h-32! sm:h-40!"
+                maxLength={MAX_REPORT_REASON_LENGTH}
                 error={errors.reason?.message}
                 {...registerField("reason")}
             />
