@@ -1,17 +1,16 @@
 import { publicProcedure, t } from "@backend/trpc";
 import { TRPCError } from "@trpc/server";
-import type { Env } from "@backend/env";
 
 const RATE_LIMIT_MESSAGE = "Too many requests. Please wait a moment and try again.";
 
 /**
- * Takes one slot from `env.rateLimiter` for each key. Every key is checked (no short circuit) so
- * each one counts the attempt.
+ * Takes one slot from `limiter` for each key. Every key is checked (no short circuit) so each one
+ * counts the attempt.
  *
  * @throws TRPCError with code 'TOO_MANY_REQUESTS' if any key is over its limit.
  */
-export async function enforceRateLimit(env: Env, keys: string[]): Promise<void> {
-    const results = await Promise.all(keys.map((key) => env.rateLimiter.limit({ key })));
+export async function enforceRateLimit(limiter: RateLimit, keys: string[]): Promise<void> {
+    const results = await Promise.all(keys.map((key) => limiter.limit({ key })));
     if (results.some(({ success }) => !success)) {
         throw new TRPCError({ message: RATE_LIMIT_MESSAGE, code: "TOO_MANY_REQUESTS" });
     }
@@ -30,7 +29,7 @@ export const rateLimitMiddleware = t.middleware(async (opts) => {
         return opts.next();
     }
 
-    await enforceRateLimit(ctx.env, [`${path}_${ctx.env.rateLimitKey}`]);
+    await enforceRateLimit(ctx.env.rateLimiter, [`${path}_${ctx.env.rateLimitKey}`]);
 
     return opts.next();
 });

@@ -66,6 +66,9 @@ export class Env {
     /** Anonymous limits use `${tRPC path}_${rateLimitKey}`; one binding is enough. */
     rateLimiter: RateLimit;
 
+    /** Login attempts, keyed per client address and per username. */
+    loginRateLimiter: RateLimit;
+
     /** Hash of the client IPv4 address or IPv6 /64 prefix. Only used for rate limit keys. */
     rateLimitKey: string;
 
@@ -117,6 +120,7 @@ export class Env {
         );
 
         this.rateLimiter = env.RATE_LIMITER;
+        this.loginRateLimiter = env.LOGIN_RATE_LIMITER;
         this.rateLimitKey = env.RATE_LIMIT_KEY;
 
         this.scheduleClient = new ScheduleApiClient(
@@ -155,6 +159,7 @@ const cloudflareEnvParser = z.object({
     HASHED_IP: z.string(),
     RATE_LIMIT_KEY: z.string(),
     RATE_LIMITER: rateLimiterParser,
+    LOGIN_RATE_LIMITER: rateLimiterParser,
     SCHEDULE_API_URL: z.string().optional(),
     SCHEDULE_READ_API_KEY: z.string().optional(),
 });

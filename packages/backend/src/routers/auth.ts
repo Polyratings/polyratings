@@ -22,8 +22,9 @@ export const authRouter = t.router({
         .input(credentialsParser)
         .mutation(async ({ input: { username, password }, ctx }) => {
             // Count every attempt, good or bad, per client address and per username, before
-            // touching the user record. Either limit alone trips TOO_MANY_REQUESTS.
-            await enforceRateLimit(ctx.env, [
+            // touching the user record. Either limit alone trips TOO_MANY_REQUESTS. Login has its
+            // own binding so its budget is not shared with (or as tight as) rating submissions.
+            await enforceRateLimit(ctx.env.loginRateLimiter, [
                 `auth.login_ip_${ctx.env.rateLimitKey}`,
                 `auth.login_user_${username.trim().toLowerCase()}`,
             ]);
