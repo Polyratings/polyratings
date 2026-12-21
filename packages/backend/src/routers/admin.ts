@@ -1,6 +1,10 @@
 import { t, protectedProcedure, type Context } from "@backend/trpc";
 import { z } from "zod";
-import { addRating, patchRating } from "@backend/types/schemaHelpers";
+import {
+    addRating,
+    patchRating,
+    removeRatingsBulk as removeRatingsFromProfessor,
+} from "@backend/types/schemaHelpers";
 import {
     bulkKeys,
     COURSE_TYPES,
@@ -38,6 +42,9 @@ const lockProfessorParser = z.object({
 });
 
 const MAX_REASON_LENGTH = 600;
+/** Upper bound for bulk admin batches; keeps one request well inside Worker subrequest limits. */
+const MAX_BULK_ADMIN_IDS = 50;
+const bulkIdsParser = z.array(z.uuid()).min(1).max(MAX_BULK_ADMIN_IDS);
 
 function getProfessorRatingIds(professor: Professor): Set<string> {
     return new Set(
@@ -184,8 +191,36 @@ export const adminRouter = t.router({
         await ctx.env.kvDao.putProfessor(professorParser.parse(pendingProfessor));
         await ctx.env.kvDao.removePendingProfessor(input);
     }),
+    /**
+     * Approve several pending professors with one write to the `all` index.
+     * Ids with no pending row are returned in `notFound` instead of failing the batch.
+     */
+    approvePendingProfessorsBulk: protectedProcedure
+        .input(bulkIdsParser)
+        .mutation(async ({ ctx, input }) => {
+            const ids = [...new Set(input)];
+            const pending = await Promise.all(
+                ids.map((id) => ctx.env.kvDao.getPendingProfessorOptional(id)),
+            );
+            const found = pending.filter((row): row is PendingProfessor => row !== undefined);
+            const foundIds = new Set(found.map((row) => row.id));
+
+            // scheduleMatch is queue-only and must not be stored on the published professor.
+            await ctx.env.kvDao.putProfessors(found.map((row) => professorParser.parse(row)));
+            await Promise.all(found.map((row) => ctx.env.kvDao.removePendingProfessor(row.id)));
+
+            return {
+                approved: found.map((row) => row.id),
+                notFound: ids.filter((id) => !foundIds.has(id)),
+            };
+        }),
+    /** Returns whether a pending row existed, so callers can tell a wrong id from a rejection. */
     rejectPendingProfessor: protectedProcedure.input(z.uuid()).mutation(async ({ input, ctx }) => {
-        await ctx.env.kvDao.removePendingProfessor(input);
+        const existed = (await ctx.env.kvDao.getPendingProfessorOptional(input)) !== undefined;
+        if (existed) {
+            await ctx.env.kvDao.removePendingProfessor(input);
+        }
+        return { rejected: existed };
     }),
     /**
      * Copy every rating from a pending professor onto an existing professor in a
@@ -406,8 +441,13 @@ export const adminRouter = t.router({
                 courseType: updated.courseType,
             };
         }),
+    /** Returns whether a report existed, so callers can tell a wrong id from a kept rating. */
     removeReport: protectedProcedure.input(z.uuid()).mutation(async ({ ctx, input }) => {
-        await ctx.env.kvDao.removeReport(input);
+        const existed = (await ctx.env.kvDao.getReportOptional(input)) !== undefined;
+        if (existed) {
+            await ctx.env.kvDao.removeReport(input);
+        }
+        return { removed: existed };
     }),
     actOnReport: protectedProcedure.input(z.uuid()).mutation(async ({ ctx, input }) => {
         const report = await requireReport(ctx, input);
@@ -422,5 +462,52 @@ export const adminRouter = t.router({
         }
         await ctx.env.kvDao.removeRatingWithProfessor(professor, report.ratingId);
         await removeReportBestEffort(ctx.env.kvDao, input);
+    }),
+    /**
+     * Bulk version of actOnReport: removes every reported rating, writing each affected
+     * professor once and the `all` index once, then clears the reports. Reports whose
+     * professor or rating is already gone are cleared and listed in `alreadyGone`.
+     */
+    actOnReportsBulk: protectedProcedure.input(bulkIdsParser).mutation(async ({ ctx, input }) => {
+        const ids = [...new Set(input)];
+        const reports = await Promise.all(ids.map((id) => ctx.env.kvDao.getReportOptional(id)));
+        const found = reports.filter((report): report is RatingReport => report !== undefined);
+        const foundIds = new Set(found.map((report) => report.ratingId));
+
+        const ratingIdsByProfessor = new Map<string, string[]>();
+        for (const report of found) {
+            const list = ratingIdsByProfessor.get(report.professorId) ?? [];
+            list.push(report.ratingId);
+            ratingIdsByProfessor.set(report.professorId, list);
+        }
+
+        const removed: string[] = [];
+        const changedProfessors: Professor[] = [];
+        await Promise.all(
+            [...ratingIdsByProfessor].map(async ([professorId, ratingIds]) => {
+                const professor = await ctx.env.kvDao.getProfessorOptional(professorId);
+                if (!professor) return;
+                const existing = getProfessorRatingIds(professor);
+                const present = ratingIds.filter((ratingId) => existing.has(ratingId));
+                if (present.length === 0) return;
+                removeRatingsFromProfessor(professor, present);
+                changedProfessors.push(professor);
+                removed.push(...present);
+            }),
+        );
+
+        await ctx.env.kvDao.putProfessors(changedProfessors);
+        await Promise.all(
+            found.map((report) => removeReportBestEffort(ctx.env.kvDao, report.ratingId)),
+        );
+
+        const removedSet = new Set(removed);
+        return {
+            removed,
+            alreadyGone: found
+                .map((report) => report.ratingId)
+                .filter((ratingId) => !removedSet.has(ratingId)),
+            notFound: ids.filter((id) => !foundIds.has(id)),
+        };
     }),
 });
