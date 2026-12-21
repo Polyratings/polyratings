@@ -60,10 +60,13 @@ export function registerPublicTools(server: McpServer): void {
         "polyratings_get_professor_ratings",
         {
             description:
-                "Fetch ratings for a professor, optionally filtered by course name. " +
-                "Returns a flat list of ratings with course info attached.",
+                "Fetch ratings for a professor, newest first, optionally filtered by course. " +
+                "Paged: check total and hasMore (default 50, max 100 per page). " +
+                "Public data, so ratings carry no anonymous author id; use " +
+                "polyratings_admin_get_ratings_by_anon_id to find one author's ratings.",
             inputSchema: {
                 professorId: professorIdField,
+                ...pagination(100),
                 course: z
                     .string()
                     .optional()
@@ -71,7 +74,7 @@ export function registerPublicTools(server: McpServer): void {
             },
             annotations: { readOnlyHint: true, openWorldHint: false },
         },
-        publicTool("Failed to get ratings", async ({ professorId, course }) => {
+        publicTool("Failed to get ratings", async ({ professorId, course, limit, offset }) => {
             const professor = await getProfessor(professorId);
             if (!professor) {
                 throw new Error(`Professor not found: ${professorId}`);
@@ -82,9 +85,25 @@ export function registerPublicTools(server: McpServer): void {
                 ? entries.filter(([courseName]) => courseName === course)
                 : entries;
 
-            return filtered.flatMap(([courseName, ratingsForCourse]) =>
-                ratingsForCourse.map((rating) => ({ course: courseName, ...rating })),
-            );
+            const ratings = filtered
+                .flatMap(([courseName, ratingsForCourse]) =>
+                    ratingsForCourse.map(({ professor: _professor, ...rating }) => ({
+                        course: courseName,
+                        ...rating,
+                    })),
+                )
+                // postDate is stored as Date#toString text, so compare parsed times, not strings.
+                .sort((a, b) => Date.parse(b.postDate) - Date.parse(a.postDate));
+            const start = offset ?? 0;
+            const items = ratings.slice(start, start + (limit ?? 50));
+            return {
+                professor: `${professor.lastName}, ${professor.firstName}`,
+                total: ratings.length,
+                offset: start,
+                limit: limit ?? 50,
+                hasMore: start + items.length < ratings.length,
+                items,
+            };
         }),
     );
 }

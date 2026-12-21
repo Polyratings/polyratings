@@ -125,6 +125,170 @@ export async function listProfessors(input: ListProfessorsInput = {}) {
     } satisfies Page<(typeof items)[number]>;
 }
 
+/**
+ * Drops `termCodesChecked` (every term searched, about 50 codes) from a schedule match result.
+ * Moderators only need the status and which course keys matched.
+ */
+export function compactScheduleMatch(match: unknown) {
+    if (!match || typeof match !== "object") return match ?? null;
+    const { termCodesChecked: _termCodesChecked, ...rest } = match as Record<string, unknown>;
+    return rest;
+}
+
+/** Lowercase, strip accents and non-letters, so "Núñez" and "nunez" compare equal. */
+export function foldName(name: string): string {
+    return name
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z]/g, "");
+}
+
+/** Problems the moderation playbook asks to fix before approving a name. */
+export function nameFlags(firstName: string, lastName: string): string[] {
+    const flags: string[] = [];
+    const full = `${firstName} ${lastName}`;
+    // oxlint-disable-next-line no-control-regex
+    if (/[^\x00-\x7f]/.test(full)) flags.push("non-ascii");
+    if (!firstName.trim() || !lastName.trim()) flags.push("missing-part");
+    if ([firstName, lastName].some((part) => part && part === part.toLowerCase()))
+        flags.push("all-lowercase");
+    if ([firstName, lastName].some((part) => part.length > 1 && part === part.toUpperCase()))
+        flags.push("all-uppercase");
+    if (full !== full.trim() || /\s{2,}/.test(full)) flags.push("extra-whitespace");
+    return flags;
+}
+
+export const PENDING_SUMMARY_MAX_LIMIT = 100;
+export const PENDING_FULL_MAX_LIMIT = 15;
+
+type PendingProfessor = Awaited<
+    ReturnType<PolyratingsClient["admin"]["getPendingProfessors"]["query"]>
+>[number];
+
+type LiveProfessor = Awaited<ReturnType<PolyratingsClient["professors"]["all"]["query"]>>[number];
+
+interface DuplicateHints {
+    liveByLastName: Map<string, LiveProfessor[]>;
+    pendingByLastName: Map<string, PendingProfessor[]>;
+}
+
+function groupByFoldedLastName<T extends { lastName: string }>(rows: T[]): Map<string, T[]> {
+    const groups = new Map<string, T[]>();
+    for (const row of rows) {
+        const key = foldName(row.lastName);
+        if (!key) continue;
+        const group = groups.get(key);
+        if (group) group.push(row);
+        else groups.set(key, [row]);
+    }
+    return groups;
+}
+
+/** Candidates for the playbook's duplicate check: same last name once accents and case are folded. */
+function duplicateHints(prof: PendingProfessor, hints: DuplicateHints) {
+    const key = foldName(prof.lastName);
+    const initial = foldName(prof.firstName).charAt(0);
+    // Same department, or another department with the same first initial (a wrong-department
+    // submission). Common last names otherwise pull in many unrelated professors.
+    const live = (hints.liveByLastName.get(key) ?? []).filter(
+        (p) => p.department === prof.department || foldName(p.firstName).charAt(0) === initial,
+    );
+    const pending = (hints.pendingByLastName.get(key) ?? []).filter((p) => p.id !== prof.id);
+    return {
+        nameFlags: nameFlags(prof.firstName, prof.lastName),
+        liveSameLastName: live.map((p) => ({
+            id: p.id,
+            name: `${p.lastName}, ${p.firstName}`,
+            department: p.department,
+            numEvals: p.numEvals,
+            sameDepartment: p.department === prof.department,
+        })),
+        pendingSameLastName: pending.map((p) => ({
+            id: p.id,
+            name: `${p.lastName}, ${p.firstName}`,
+            department: p.department,
+        })),
+    };
+}
+
+function pendingSummary(prof: PendingProfessor, hints: DuplicateHints) {
+    const reviews = Object.values(prof.reviews ?? {}).flat();
+    return {
+        id: prof.id,
+        name: `${prof.lastName}, ${prof.firstName}`,
+        department: prof.department,
+        numReviews: reviews.length,
+        courses: prof.courses,
+        scheduleMatch: compactScheduleMatch(prof.scheduleMatch),
+        ...duplicateHints(prof, hints),
+    };
+}
+
+function pendingFull(prof: PendingProfessor, hints: DuplicateHints) {
+    return {
+        ...pendingSummary(prof, hints),
+        firstName: prof.firstName,
+        lastName: prof.lastName,
+        // Grouped by course; `professor` on each review repeats the pending id, so it is dropped.
+        reviews: Object.fromEntries(
+            Object.entries(prof.reviews ?? {}).map(([course, list]) => [
+                course,
+                list.map(({ professor: _professor, ...review }) => review),
+            ]),
+        ),
+    };
+}
+
+/**
+ * Pending professors, sorted by last name, first name, then id so pages are stable while the
+ * queue is unchanged. Approving or rejecting shifts later offsets; pass `ids` to re-read rows.
+ */
+export async function listPendingProfessors(
+    token: string,
+    input: { offset?: number; limit?: number; includeReviews?: boolean; ids?: string[] },
+) {
+    const includeReviews = input.includeReviews ?? false;
+    const maxLimit = includeReviews ? PENDING_FULL_MAX_LIMIT : PENDING_SUMMARY_MAX_LIMIT;
+    const limit = Math.min(input.limit ?? (includeReviews ? 5 : 50), maxLimit);
+    const offset = input.offset ?? 0;
+
+    const [all, live] = await Promise.all([
+        getAdminClient(token).admin.getPendingProfessors.query(),
+        getPublicClient().professors.all.query(),
+    ]);
+    const hints: DuplicateHints = {
+        liveByLastName: groupByFoldedLastName(live),
+        pendingByLastName: groupByFoldedLastName(all),
+    };
+    let rows = [...all].sort(
+        (a, b) =>
+            a.lastName.localeCompare(b.lastName) ||
+            a.firstName.localeCompare(b.firstName) ||
+            a.id.localeCompare(b.id),
+    );
+    let missingIds: string[] = [];
+    if (input.ids) {
+        const wanted = new Set(input.ids);
+        rows = rows.filter((prof) => wanted.has(prof.id));
+        const found = new Set(rows.map((prof) => prof.id));
+        missingIds = input.ids.filter((id) => !found.has(id));
+    }
+
+    const page = rows.slice(offset, offset + limit);
+    return {
+        total: rows.length,
+        offset,
+        limit,
+        hasMore: offset + page.length < rows.length,
+        includeReviews,
+        ...(missingIds.length > 0 ? { missingIds } : {}),
+        items: page.map((prof) =>
+            includeReviews ? pendingFull(prof, hints) : pendingSummary(prof, hints),
+        ),
+    };
+}
+
 export async function getProfessor(id: string) {
     return getPublicClient().professors.get.query({ id });
 }
@@ -277,7 +441,7 @@ export async function listReportedRatings(
                 ratingPresentsMaterialClearly: found?.rating.presentsMaterialClearly ?? null,
                 ratingRecognizesStudentDifficulties:
                     found?.rating.recognizesStudentDifficulties ?? null,
-                scheduleMatch: report.scheduleMatch ?? null,
+                scheduleMatch: compactScheduleMatch(report.scheduleMatch),
                 reports: report.reports,
             };
         }),
