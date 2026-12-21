@@ -9,7 +9,13 @@ import {
     Link,
 } from "react-router";
 import { toast } from "sonner";
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+    defaultShouldDehydrateQuery,
+    MutationCache,
+    QueryCache,
+    QueryClient,
+    QueryClientProvider,
+} from "@tanstack/react-query";
 import { persistQueryClient } from "@tanstack/react-query-persist-client";
 import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Home } from "./pages/Home";
@@ -20,6 +26,7 @@ import { Navbar } from "./components/Navbar";
 import { trpc, trpcClientOptions } from "./trpc";
 import { Toaster } from "./components/ui/sonner";
 import { createIDBPersister } from "./utils/idbPersister";
+import { isAdminQueryKey } from "./hooks/useDbValues";
 import { getApiErrorMessage, isExpectedSilentQueryError } from "./utils";
 import {
     AuthContext,
@@ -99,6 +106,10 @@ export default function App() {
             queryClient,
             persister: createIDBPersister(),
             buster: PERSISTED_QUERY_CACHE_BUSTER,
+            dehydrateOptions: {
+                shouldDehydrateQuery: (query) =>
+                    defaultShouldDehydrateQuery(query) && !isAdminQueryKey(query.queryKey),
+            },
         });
         void persistPromise.catch(() => {
             // IndexedDB persistence is best-effort; failures should not break the app.

@@ -12,8 +12,13 @@ const PLACEHOLDER_INSTRUCTORS = new Set(["tba", "tbd", "staff", "to be announced
 const DEPARTMENTS: ReadonlySet<string> = new Set(DEPARTMENT_LIST);
 
 export type ScheduleInstructor = {
-    /** As printed in the class schedule, usually `Last, First`. May contain accents. */
+    /**
+     * As printed in the class schedule in the newest term it appears: `Last, First M` in older
+     * terms, `First Last` in newer ones. May contain accents.
+     */
     scheduleName: string;
+    /** Other spellings merged into this entry (an older format, a middle name), sorted. */
+    otherScheduleNames: string[];
     firstName: string;
     lastName: string;
     /** Subjects taught, sorted. */
@@ -119,14 +124,106 @@ function subjectOf(courseKey: string): string | null {
 }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const maxText = (a: string, b: string) => (a < b ? b : a);
 
 type Accumulator = {
-    names: Map<string, number>;
+    /** Spelling → section count and newest term. */
+    names: Map<string, { count: number; latestTerm: string }>;
     subjects: Set<string>;
     courseKeys: Set<string>;
     termCodes: Set<string>;
     sections: Set<string>;
 };
+
+/** Name words without one-letter initials, for matching one person across name formats. */
+function personWords(name: string): Set<string> {
+    return new Set(alphanumericWords(name).filter((word) => word.length > 1));
+}
+
+function isSubset(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+    for (const word of a) if (!b.has(word)) return false;
+    return true;
+}
+
+/**
+ * The schedule changed name format between terms ("Kantorowski, Eric J" → "Eric Kantorowski"),
+ * so one person can arrive under several spellings. Two spellings are merged when the words of
+ * one (ignoring initials, at least two of them) all appear in the other.
+ */
+function mergeNameFormats(groups: Accumulator[]): Accumulator[] {
+    const words = groups.map((group) => {
+        const all = new Set<string>();
+        for (const name of group.names.keys()) for (const word of personWords(name)) all.add(word);
+        return all;
+    });
+    const parent = groups.map((_, index) => index);
+    const find = (index: number): number => {
+        while (parent[index] !== index) index = parent[index] = parent[parent[index]];
+        return index;
+    };
+    for (let i = 0; i < groups.length; i++) {
+        for (let j = i + 1; j < groups.length; j++) {
+            const [small, large] = words[i].size <= words[j].size ? [i, j] : [j, i];
+            if (words[small].size >= 2 && isSubset(words[small], words[large])) {
+                parent[find(small)] = find(large);
+            }
+        }
+    }
+    const merged = new Map<number, Accumulator>();
+    groups.forEach((group, index) => {
+        const root = find(index);
+        const target = merged.get(root);
+        if (!target) {
+            merged.set(root, group);
+            return;
+        }
+        for (const [name, stats] of group.names) {
+            const existing = target.names.get(name);
+            target.names.set(
+                name,
+                existing
+                    ? {
+                          count: existing.count + stats.count,
+                          latestTerm: maxText(existing.latestTerm, stats.latestTerm),
+                      }
+                    : stats,
+            );
+        }
+        for (const value of group.subjects) target.subjects.add(value);
+        for (const value of group.courseKeys) target.courseKeys.add(value);
+        for (const value of group.termCodes) target.termCodes.add(value);
+        for (const value of group.sections) target.sections.add(value);
+    });
+    return [...merged.values()];
+}
+
+/**
+ * First and last name. A `Last, First` spelling is unambiguous about the last name, so when one
+ * was merged in, a `First Last` display name is split at that last name ("Diana Cristobal Olave"
+ * with "Cristobal Olave, Diana" → Diana / Cristobal Olave).
+ */
+function splitDisplayName(
+    scheduleName: string,
+    spellings: string[],
+): { firstName: string; lastName: string } {
+    const parsed = parseScheduleName(scheduleName);
+    if (scheduleName.includes(",")) return parsed;
+    const commaSpelling = spellings.find((name) => name.includes(","));
+    if (!commaSpelling) return parsed;
+    const lastName = parseScheduleName(commaSpelling).lastName;
+    const displayWords = scheduleName.trim().split(/\s+/);
+    const lastWords = lastName.split(/\s+/);
+    const tail = displayWords.slice(-lastWords.length);
+    const sameWords = tail.every(
+        (word, index) =>
+            alphanumericWords(word).join("") === alphanumericWords(lastWords[index]).join(""),
+    );
+    if (!sameWords || displayWords.length === lastWords.length) return parsed;
+    return {
+        firstName: displayWords.slice(0, -lastWords.length).join(" "),
+        lastName: tail.join(" "),
+    };
+}
 
 export function groupScheduleInstructors(
     query: string,
@@ -151,7 +248,11 @@ export function groupScheduleInstructors(
                 };
                 groups.set(key, group);
             }
-            group.names.set(name, (group.names.get(name) ?? 0) + 1);
+            const stats = group.names.get(name);
+            group.names.set(name, {
+                count: (stats?.count ?? 0) + 1,
+                latestTerm: maxText(stats?.latestTerm ?? "", section.termCode),
+            });
             const courseKey = normalizeCourseKey(section.courseKey);
             group.courseKeys.add(courseKey);
             const subject = subjectOf(courseKey);
@@ -161,17 +262,24 @@ export function groupScheduleInstructors(
         }
     });
 
-    return [...groups.values()]
+    return mergeNameFormats([...groups.values()])
         .map((group) => {
-            // The most frequent spelling; ties go to the alphabetically first.
-            const [scheduleName] = [...group.names].sort(
-                ([a, countA], [b, countB]) => countB - countA || byText(a, b),
-            )[0];
+            // The spelling from the newest term, then the most frequent, then alphabetical.
+            const spellings = [...group.names]
+                .sort(
+                    ([a, statsA], [b, statsB]) =>
+                        byText(statsB.latestTerm, statsA.latestTerm) ||
+                        statsB.count - statsA.count ||
+                        byText(a, b),
+                )
+                .map(([name]) => name);
+            const [scheduleName, ...otherScheduleNames] = spellings;
             const subjects = [...group.subjects].sort(byText);
             const termCodes = [...group.termCodes].sort((a, b) => byText(b, a));
             return {
                 scheduleName,
-                ...parseScheduleName(scheduleName),
+                otherScheduleNames: otherScheduleNames.sort(byText),
+                ...splitDisplayName(scheduleName, spellings),
                 subjects,
                 departmentHints: subjects.filter((subject) => DEPARTMENTS.has(subject)),
                 courseKeys: [...group.courseKeys].sort(byText),

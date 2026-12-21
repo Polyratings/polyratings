@@ -16,6 +16,11 @@ export function useDbValues<T extends BulkKey>(bulkKey: T) {
     return useQuery({
         queryKey: [`bulk-values-${bulkKey}`],
         meta: { suppressGlobalErrorToast: true },
+        // Admin queues change outside this tab (other moderators, the MCP server), so always
+        // refetch on mount and focus instead of trusting the app-wide `staleTime: Infinity`.
+        staleTime: 0,
+        refetchOnMount: "always",
+        refetchOnWindowFocus: "always",
         queryFn: async () => {
             const keys = await rawTrpcClient.admin.getBulkKeys.query(bulkKey);
             const chunkedKeyValuePairs = await mapInBatches(
@@ -39,4 +44,15 @@ export function useDbValues<T extends BulkKey>(bulkKey: T) {
 
 export function bulkInvalidationKey(bulkKey: BulkKey) {
     return [`bulk-values-${bulkKey}`];
+}
+
+/**
+ * True for admin data: the bulk queues and `trpc.admin.*` queries. These are never written to
+ * the IndexedDB query cache: a restored copy would show a stale queue after a reload, and the
+ * values hold review text and anonymous identifiers that should not sit in browser storage.
+ */
+export function isAdminQueryKey(queryKey: readonly unknown[]): boolean {
+    const [first] = queryKey;
+    if (typeof first === "string") return first.startsWith("bulk-values-");
+    return Array.isArray(first) && first[0] === "admin";
 }
