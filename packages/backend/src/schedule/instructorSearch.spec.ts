@@ -85,6 +85,7 @@ describe("groupScheduleInstructors", () => {
         expect(instructors).toEqual([
             {
                 scheduleName: "Smith, John",
+                otherScheduleNames: [],
                 firstName: "John",
                 lastName: "Smith",
                 subjects: ["CPE", "CSC"],
@@ -96,6 +97,7 @@ describe("groupScheduleInstructors", () => {
             },
             {
                 scheduleName: "Smith, Mary",
+                otherScheduleNames: [],
                 firstName: "Mary",
                 lastName: "Smith",
                 subjects: ["MATH"],
@@ -119,6 +121,67 @@ describe("groupScheduleInstructors", () => {
         expect(rest).toEqual([]);
         expect(instructor.scheduleName).toBe("Núñez, Ana");
         expect(instructor.sectionCount).toBe(3);
+    });
+
+    it("merges one person across the old and new schedule name formats", () => {
+        const [instructor, ...rest] = groupScheduleInstructors("kantor", {
+            sections: [
+                section("2244", "CHEM 216", "Kantorowski, Eric J"),
+                section("2242", "CHEM 217", "Kantorowski, Eric J"),
+                section("2268", "CHEM 2242", "Eric Kantorowski"),
+            ],
+        });
+        expect(rest).toEqual([]);
+        expect(instructor).toMatchObject({
+            scheduleName: "Eric Kantorowski",
+            otherScheduleNames: ["Kantorowski, Eric J"],
+            firstName: "Eric",
+            lastName: "Kantorowski",
+            courseKeys: ["CHEM 216", "CHEM 217", "CHEM 2242"],
+            termCodes: ["2268", "2244", "2242"],
+            sectionCount: 3,
+        });
+    });
+
+    it("merges a spelling that drops a middle name", () => {
+        const [instructor, ...rest] = groupScheduleInstructors("valencia", {
+            sections: [
+                section("2244", "PSY 201", "Valencia-Laver, Debra Lynn"),
+                section("2268", "PSY 2201", "Debra Valencia-Laver"),
+            ],
+        });
+        expect(rest).toEqual([]);
+        expect(instructor.scheduleName).toBe("Debra Valencia-Laver");
+        expect(instructor.lastName).toBe("Valencia-Laver");
+    });
+
+    it("takes a multi-word last name from the Last, First spelling", () => {
+        const [instructor, ...rest] = groupScheduleInstructors("olave", {
+            sections: [
+                section("2244", "ARCH 219", "Cristobal Olave, Diana"),
+                section("2268", "ARCH 1121", "Diana Cristobal Olave"),
+            ],
+        });
+        expect(rest).toEqual([]);
+        expect(instructor).toMatchObject({
+            scheduleName: "Diana Cristobal Olave",
+            firstName: "Diana",
+            lastName: "Cristobal Olave",
+        });
+    });
+
+    it("keeps different people with a shared last name apart", () => {
+        const instructors = groupScheduleInstructors("kim", {
+            sections: [
+                section("2268", "BUS 3348", "Minjoo Kim"),
+                section("2268", "BUS 3431", "Min Kim"),
+                section("2244", "BUS 431", "Kim, Min"),
+            ],
+        });
+        expect(instructors.map((instructor) => instructor.scheduleName).sort()).toEqual([
+            "Min Kim",
+            "Minjoo Kim",
+        ]);
     });
 
     it("leaves non-department subjects out of departmentHints", () => {

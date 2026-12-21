@@ -10,7 +10,9 @@ export function registerScheduleTools(server: McpServer): void {
             description:
                 "Search the official Cal Poly class schedule for instructors by name (a last " +
                 "name, or first + last; one word needs 3+ letters). Returns one entry per " +
-                "instructor: scheduleName as printed in the schedule ('Last, First'), parsed " +
+                "instructor: scheduleName as printed in the newest term ('Last, First' in older " +
+                "terms, 'First Last' in newer ones), otherScheduleNames (other spellings of " +
+                "the same person, merged in), parsed " +
                 "firstName/lastName, subjects, departmentHints (subjects that are Polyratings " +
                 "department codes), courseKeys, termCodes (newest first), latestTerm and " +
                 "sectionCount. truncated: true means more matches may exist, so narrow the " +
