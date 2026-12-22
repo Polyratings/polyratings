@@ -125,9 +125,7 @@ simple = { limit = 2, period = 60 } # 2 requests every 60 seconds
 [[env.prod.ratelimits]]
 name = "LOGIN_RATE_LIMITER"
 namespace_id = "1007"
-# TEMPORARY: polyratings-data's dump job logs in ~27 times per run until
-# Polyratings/polyratings-data#2 merges. Drop back to 5 after that.
-simple = { limit = 60, period = 60 } # 60 login attempts per minute per IP and per username
+simple = { limit = 5, period = 60 } # 5 login attempts per minute per IP and per username
 
 [dev]
 port = 3001

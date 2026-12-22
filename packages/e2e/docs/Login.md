@@ -29,6 +29,7 @@ The login route presents the admin sign-in form and surfaces validation or serve
 
 ## Notes
 
+- LOGIN-4 expects the sign-in failure message, or the too-many-requests message when the environment's login rate limit has been reached. Both mean the attempt was refused.
 - LOGIN-5 uses the `local` user that the backend seeds in local development. On environments without that user it still checks that sign-in is refused.
 
 ## Implementation

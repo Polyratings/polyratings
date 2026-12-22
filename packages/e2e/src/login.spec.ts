@@ -35,12 +35,10 @@ test("LOGIN: invalid credentials display server error and remain on login route"
 
         await expect(page).toHaveURL(/\/login$/);
         await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
-        const errorFeedback = page
-            .locator("#main form p")
-            .filter({ hasText: /unauthorized|failed to fetch|invalid|network/i });
-        const feedbackCount = await errorFeedback.count();
-        test.skip(feedbackCount === 0, "Environment did not return visible server error feedback.");
-        await expect(errorFeedback.first()).toBeVisible();
+        // A rate-limited attempt is still refused, so either message counts as error feedback.
+        await expect(
+            page.locator("#main form p").filter({ hasText: /sign-in failed|too many requests/i }),
+        ).toBeVisible();
     });
 });
 
